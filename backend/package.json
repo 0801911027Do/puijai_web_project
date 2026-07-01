@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json.schemastore.org/package.json",
+  "name": "puijai-backend-firebase",
+  "version": "1.0.0",
+  "main": "firebase_init.js",
+  "scripts": {
+    "start": "node firebase_init.js"
+  },
+  "dependencies": {
+    "firebase-admin": "^11.9.0"
+  }
+}
