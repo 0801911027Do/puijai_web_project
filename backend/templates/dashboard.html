@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="th" class="h-full bg-slate-50">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>PuiJai Admin Dashboard - แดชบอร์ดผู้แลระบบ</title>
+    <!-- Google Fonts -->
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600;700&family=Sarabun:wght@300;400;600;700&display=swap" rel="stylesheet">
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Chart.js -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        body {
+            font-family: 'Outfit', 'Sarabun', sans-serif;
+        }
+    </style>
+</head>
+<body class="h-full">
+    <div class="min-h-full">
+        <!-- Navigation -->
+        <nav class="bg-gradient-to-r from-sky-600 to-indigo-600 shadow-md">
+            <div class="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+                <div class="flex h-16 items-center justify-between">
+                    <div class="flex items-center">
+                        <div class="flex-shrink-0 flex items-center space-x-2 text-white">
+                            <span class="text-2xl">🌿</span>
+                            <span class="text-xl font-bold tracking-tight">PuiJai Companion Admin</span>
+                        </div>
+                    </div>
+                    <div class="flex items-center space-x-4">
+                        <span class="inline-flex items-center rounded-md bg-sky-500/20 px-2 py-1 text-xs font-medium text-sky-200 ring-1 ring-inset ring-sky-500/30">System Active</span>
+                    </div>
+                </div>
+            </div>
+        </nav>
+
+        <header class="bg-white shadow">
+            <div class="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8 flex justify-between items-center">
+                <h1 class="text-3xl font-bold tracking-tight text-slate-900">แดชบอร์ดสรุปผลและประสิทธิภาพระบบ</h1>
+                <button onclick="window.location.reload()" class="inline-flex items-center rounded-md bg-white px-3 py-2 text-sm font-semibold text-slate-950 shadow-sm ring-1 ring-inset ring-slate-300 hover:bg-slate-50">
+                    🔄 รีเฟรชข้อมูล
+                </button>
+            </div>
+        </header>
+
+        <main class="mx-auto max-w-7xl py-8 px-4 sm:px-6 lg:px-8">
+            <!-- Stats Grid -->
+            <div class="grid grid-cols-1 gap-5 sm:grid-cols-3">
+                <!-- Stat 1 -->
+                <div class="overflow-hidden rounded-lg bg-white px-4 py-5 shadow sm:p-6 border-l-4 border-sky-500">
+                    <dt class="truncate text-sm font-medium text-slate-500">การเรียกใช้งานทั้งหมด (Total Conversations)</dt>
+                    <dd class="mt-1 text-3xl font-semibold tracking-tight text-slate-900">{{ total_conversations }} ครั้ง</dd>
+                </div>
+                <!-- Stat 2 -->
+                <dt class="overflow-hidden rounded-lg bg-white px-4 py-5 shadow sm:p-6 border-l-4 border-rose-500">
+                    <span class="truncate text-sm font-medium text-slate-500 block">จำนวนข้อผิดพลาดสะสม (System Errors)</span>
+                    <span class="mt-1 text-3xl font-semibold tracking-tight text-slate-900 block">{{ errors }} ครั้ง</span>
+                </dt>
+                <!-- Stat 3 -->
+                <div class="overflow-hidden rounded-lg bg-white px-4 py-5 shadow sm:p-6 border-l-4 border-emerald-500">
+                    <dt class="truncate text-sm font-medium text-slate-500">ความหน่วงเฉลี่ยของโมเดล AI (Avg Latency)</dt>
+                    <dd class="mt-1 text-3xl font-semibold tracking-tight text-slate-900">{{ avg_latency }} วินาที</dd>
+                </div>
+            </div>
+
+            <!-- Charts and Reports Section -->
+            <div class="mt-8 grid grid-cols-1 gap-8 lg:grid-cols-2">
+                <!-- Daily Traffic Chart Card -->
+                <div class="rounded-lg bg-white p-6 shadow">
+                    <h3 class="text-base font-semibold leading-6 text-slate-900 mb-4">📈 อัตราการใช้งานในแต่ละวัน (Daily Conversations)</h3>
+                    <div class="h-80">
+                        <canvas id="trafficChart"></canvas>
+                    </div>
+                </div>
+
+                <!-- Admin Action Card -->
+                <div class="rounded-lg bg-white p-6 shadow flex flex-col justify-between">
+                    <div>
+                        <h3 class="text-base font-semibold leading-6 text-slate-900 mb-2">⚡ การดำเนินการระบบ (Admin Actions)</h3>
+                        <p class="text-sm text-slate-500 mb-6">คุณสามารถจำลองการส่ง Push Reminder ในช่วงเช้าเพื่อแนะนำแบบฝึกหัดแก่ผู้ใช้งานทั้งหมดได้ที่นี่</p>
+                    </div>
+                    
+                    <div class="space-y-4">
+                        <button onclick="sendReminder()" class="w-full inline-flex justify-center items-center rounded-md bg-sky-600 px-4 py-3 text-sm font-semibold text-white shadow-sm hover:bg-sky-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-600">
+                            🔔 จำลองการส่ง Push Reminder ตอนเช้า
+                        </button>
+                        <div id="reminderResult" class="hidden rounded-md bg-emerald-50 p-4">
+                            <div class="flex">
+                                <div class="flex-shrink-0">
+                                    <span class="text-emerald-500">✅</span>
+                                </div>
+                                <div class="ml-3">
+                                    <p class="text-sm font-medium text-emerald-800" id="reminderText"></p>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </main>
+    </div>
+
+    <!-- Chart rendering logic -->
+    <script>
+        const days = JSON.parse('{{ days | safe }}');
+        const counts = JSON.parse('{{ counts | safe }}');
+
+        const ctx = document.getElementById('trafficChart').getContext('2d');
+        new Chart(ctx, {
+            type: 'line',
+            data: {
+                labels: days.length > 0 ? days : ['ไม่มีข้อมูล'],
+                datasets: [{
+                    label: 'การส่งข้อความ',
+                    data: counts.length > 0 ? counts : [0],
+                    borderColor: 'rgb(14, 165, 233)',
+                    backgroundColor: 'rgba(14, 165, 233, 0.1)',
+                    borderWidth: 2,
+                    fill: true,
+                    tension: 0.3
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                scales: {
+                    y: {
+                        beginAtZero: true,
+                        ticks: {
+                            precision: 0
+                        }
+                    }
+                }
+            }
+        });
+
+        function sendReminder() {
+            const btn = event.target;
+            btn.disabled = true;
+            btn.innerText = "กำลังส่ง...";
+            
+            fetch('/api/cron_reminder', {
+                method: 'POST'
+            })
+            .then(res => res.json())
+            .then(data => {
+                btn.disabled = false;
+                btn.innerText = "🔔 จำลองการส่ง Push Reminder ตอนเช้า";
+                const resultDiv = document.getElementById('reminderResult');
+                const resultText = document.getElementById('reminderText');
+                
+                resultDiv.classList.remove('hidden');
+                resultText.innerText = `ส่งสำเร็จไปยังผู้ใช้จำนวน ${data.pushed_count} จากทั้งหมด ${data.total_users} คน`;
+            })
+            .catch(err => {
+                btn.disabled = false;
+                btn.innerText = "🔔 จำลองการส่ง Push Reminder ตอนเช้า";
+                alert("เกิดข้อผิดพลาดในการส่งข้อความแจ้งเตือน");
+            });
+        }
+    </script>
+</body>
+</html>
