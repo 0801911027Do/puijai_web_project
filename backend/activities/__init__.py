@@ -6,11 +6,13 @@ import sys
 # Support stdout encoding on Windows
 if sys.stdout.encoding != 'utf-8':
     try:
+        # pyrefly: ignore [missing-attribute]
         sys.stdout.reconfigure(encoding='utf-8')
     except Exception:
         pass
 if sys.stderr.encoding != 'utf-8':
     try:
+        # pyrefly: ignore [missing-attribute]
         sys.stderr.reconfigure(encoding='utf-8')
     except Exception:
         pass
