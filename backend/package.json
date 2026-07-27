@@ -4,9 +4,20 @@
   "version": "1.0.0",
   "main": "firebase_init.js",
   "scripts": {
-    "start": "node firebase_init.js"
+    "start": "node firebase_init.js",
+    "build:css": "tailwindcss -i ./tailwind-input.css -o ./static/dist/tailwind.css --minify",
+    "watch:css": "tailwindcss -i ./tailwind-input.css -o ./static/dist/tailwind.css --watch",
+    "audit:lighthouse": "npx lighthouse http://127.0.0.1:5000/dashboard --output html --output-path ./lighthouse-report.html --chrome-flags=\"--headless\"",
+    "collect:perf": "node -e \"console.log('Use the in-browser /static/scripts/web-vitals.js to collect metrics.')\"",
+    "build:css:prod": "tailwindcss -i ./tailwind-input.css -o ./static/dist/tailwind.css --minify --content './templates/**/*.html' './static/**/*.js'",
+    "build:critical": "node ./scripts/build-critical.mjs"
   },
   "dependencies": {
     "firebase-admin": "^11.9.0"
+  },
+  "devDependencies": {
+    "critical": "^8.0.0",
+    "lighthouse": "^13.4.1",
+    "tailwindcss": "^3.4.19"
   }
 }

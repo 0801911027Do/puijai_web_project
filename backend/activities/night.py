@@ -1,10 +1,10 @@
 import json
 from linebot.v3.messaging import FlexMessage, FlexContainer
 
-trigger_keywords = ["กิจกรรม", "การบ้าน", "ชวน", "ก่อนนอน", "ลอง"]
+trigger_keywords = ["กิจกรรม", "การบ้าน", "ชวน", "ลอง"]
 
 daily_tasks = {
-    1: {"task": "3 สิ่งที่ดีในชีวิต"},
+    1: {"task": "ลองอบกอดตัวเองและฝึกสร้างนิสัยรักตัวเอง พร้อมเข้าใจความเป็นคุณ"},
     2: {"task": "ฝึกมีสติ 3 นาที"},
     3: {"task": "Golden Circle"},
     4: {"task": "Wounded Story Tellers"},
@@ -24,7 +24,7 @@ daily_tasks = {
     18: {"task": "ฝึกการสื่อสารอย่างจริงใจและสร้างสรรค์"},
     19: {"task": "สำรวจความเครียดสะสมและวิธีผ่อนคลาย"},
     20: {"task": "ฝึกทบทวนการเรียนรู้และเติบโต"},
-    21: {"task": "ฝึกสร้างนิสัยความรักในตัวเอง (Self-Love)"},
+    21: {"task": "3 สิ่งที่ดีในชีวิต"},
     22: {"task": "สำรวจสิ่งยึดเหนี่ยวจิตใจของตัวเอง"},
     23: {"task": "ฝึกสร้างนิสัยเปิดใจคุยเรื่องลำบาก"},
     24: {"task": "ทบทวนและตกตะกอนเทคนิคที่เรียนรู้มา"},
@@ -61,7 +61,7 @@ def generate_message(state, user_text, bot_reply=None):
             "type": "box", 
             "layout": "vertical", 
             "contents": [
-                { "type": "text", "text": f"🌙 กิจกรรมก่อนนอน (Day {day})", "weight": "bold", "color": "#be123c", "size": "lg" }
+                { "type": "text", "text": f"✨ กิจกรรมพักใจ (Day {day})", "weight": "bold", "color": "#be123c", "size": "lg" }
             ], 
             "backgroundColor": "#fff1f2", 
             "paddingAll": "16px" 
@@ -75,7 +75,7 @@ def generate_message(state, user_text, bot_reply=None):
                     "type": "box", 
                     "layout": "vertical", 
                     "contents": [
-                        { "type": "text", "text": "📖 ชวนทำก่อนนอน", "weight": "bold", "size": "sm", "color": "#1e293b" },
+                        { "type": "text", "text": "📖 ชวนทำกิจกรรมพักใจ", "weight": "bold", "size": "sm", "color": "#1e293b" },
                         { "type": "text", "text": task_data['task'], "size": "xs", "color": "#475569", "wrap": True, "margin": "xs" }
                     ]
                 }
@@ -92,55 +92,11 @@ def generate_message(state, user_text, bot_reply=None):
                     "action": { 
                         "type": "postback", 
                         "label": "ขอบคุณนะ 🌿", 
-                        "data": json.dumps({"button_id": f"hw_done_{turn}", "text": "ขอบคุณนะ ฝันดีครับ/ค่ะ 🌿"}),
-                        "displayText": "ขอบคุณนะ ฝันดีครับ/ค่ะ 🌿" 
+                        "data": json.dumps({"button_id": f"hw_done_{turn}", "text": "ขอบคุณนะค่ะ 🌿"}),
+                        "displayText": "ขอบคุณนะค่ะ 🌿" 
                     }, 
                     "style": "primary", 
                     "color": "#db2777"
-                },
-                {
-                    "type": "separator",
-                    "margin": "md"
-                },
-                {
-                    "type": "box",
-                    "layout": "horizontal",
-                    "spacing": "sm",
-                    "contents": [
-                        { "type": "text", "text": "คุณรู้สึกอย่างไรกับแบบฝึกหัดนี้?", "size": "xs", "color": "#64748b", "align": "center" }
-                    ],
-                    "margin": "sm"
-                },
-                {
-                    "type": "box",
-                    "layout": "horizontal",
-                    "spacing": "md",
-                    "contents": [
-                        { 
-                            "type": "button", 
-                            "action": { 
-                                "type": "postback", 
-                                "label": "👍 ดี", 
-                                "data": json.dumps({"button_id": f"hw_feed_{turn}", "text": "[ระบบ: Feedback 👍 ดี]"}),
-                                "displayText": "[ระบบ: Feedback 👍 ดี]" 
-                            }, 
-                            "style": "secondary", 
-                            "color": "#db2777", 
-                            "size": "sm" 
-                        },
-                        { 
-                            "type": "button", 
-                            "action": { 
-                                "type": "postback", 
-                                "label": "👎 ไม่โอเค", 
-                                "data": json.dumps({"button_id": f"hw_feed_{turn}", "text": "[ระบบ: Feedback 👎 ไม่โอเค]"}),
-                                "displayText": "[ระบบ: Feedback 👎 ไม่โอเค]" 
-                            }, 
-                            "style": "secondary", 
-                            "color": "#ef4444", 
-                            "size": "sm" 
-                        }
-                    ]
                 }
             ], 
             "paddingAll": "16px" 
@@ -150,6 +106,6 @@ def generate_message(state, user_text, bot_reply=None):
     # pyrefly: ignore [missing-argument]
     return FlexMessage(
         # pyrefly: ignore [unexpected-keyword]
-        alt_text="กิจกรรมก่อนนอน",
+        alt_text="กิจกรรมพักใจ",
         contents=FlexContainer.from_dict(flex_content)
     )

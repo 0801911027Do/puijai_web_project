@@ -1,0 +1,20 @@
+{
+    "nonexistent user": {
+        "data": {
+            "display_name": "Nonexistent User",
+            "full_name": "สมชาย"
+        },
+        "timestamp": 1783412677.7138038
+    },
+    "-": {
+        "data": {
+            "user_id": "",
+            "display_name": "-",
+            "full_name": "n",
+            "student_id": "U",
+            "faculty": "9",
+            "major": "0"
+        },
+        "timestamp": 1783675704.9004114
+    }
+}

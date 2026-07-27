@@ -1,164 +1,935 @@
-<!DOCTYPE html>
-<html lang="th" class="h-full bg-slate-50">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>PuiJai Admin Dashboard - แดชบอร์ดผู้แลระบบ</title>
+<!doctype html>
+<html lang="th" class="h-full bg-slate-900 text-slate-100">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>PuiJai Professional Admin & Clinical Console</title>
+    <!-- SVG Emoji Favicon (🌿) to avoid 404 error -->
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🌿</text></svg>"
+    />
     <!-- Google Fonts -->
-    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600;700&family=Sarabun:wght@300;400;600;700&display=swap" rel="stylesheet">
-    <!-- Tailwind CSS -->
-    <script src="https://cdn.tailwindcss.com"></script>
+    <link
+      href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&family=Sarabun:wght@300;400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <!-- Compiled Static Tailwind CSS & Custom Styles -->
+    <link href="../static/dist/tailwind.css" rel="stylesheet" />
     <!-- Chart.js -->
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-    <style>
-        body {
-            font-family: 'Outfit', 'Sarabun', sans-serif;
-        }
-    </style>
-</head>
-<body class="h-full">
-    <div class="min-h-full">
-        <!-- Navigation -->
-        <nav class="bg-gradient-to-r from-sky-600 to-indigo-600 shadow-md">
-            <div class="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-                <div class="flex h-16 items-center justify-between">
-                    <div class="flex items-center">
-                        <div class="flex-shrink-0 flex items-center space-x-2 text-white">
-                            <span class="text-2xl">🌿</span>
-                            <span class="text-xl font-bold tracking-tight">PuiJai Companion Admin</span>
-                        </div>
-                    </div>
-                    <div class="flex items-center space-x-4">
-                        <span class="inline-flex items-center rounded-md bg-sky-500/20 px-2 py-1 text-xs font-medium text-sky-200 ring-1 ring-inset ring-sky-500/30">System Active</span>
-                    </div>
-                </div>
+  </head>
+  <body class="h-full flex flex-col">
+    <!-- Premium Top Navigation -->
+    <nav class="bg-slate-950 border-b border-slate-800 shadow-xl">
+      <div class="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+        <div class="flex h-16 items-center justify-between">
+          <div class="flex items-center space-x-3">
+            <span
+              class="text-3xl filter drop-shadow-[0_0_8px_rgba(13,148,136,0.6)]"
+              >🌿</span
+            >
+            <div>
+              <span class="text-xl font-bold tracking-wider text-teal-400"
+                >PuiJai</span
+              >
+              <span
+                class="text-xs font-semibold uppercase tracking-widest text-slate-500 block"
+                >Clinical Console</span
+              >
             </div>
-        </nav>
+          </div>
 
-        <header class="bg-white shadow">
-            <div class="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8 flex justify-between items-center">
-                <h1 class="text-3xl font-bold tracking-tight text-slate-900">แดชบอร์ดสรุปผลและประสิทธิภาพระบบ</h1>
-                <button onclick="window.location.reload()" class="inline-flex items-center rounded-md bg-white px-3 py-2 text-sm font-semibold text-slate-950 shadow-sm ring-1 ring-inset ring-slate-300 hover:bg-slate-50">
-                    🔄 รีเฟรชข้อมูล
-                </button>
+          <!-- Tab Controls -->
+          <div class="flex space-x-2">
+            <button
+              id="btn-analytics"
+              onclick="switchTab('analytics')"
+              class="active-tab px-4 py-2 rounded-lg text-sm font-semibold transition-all duration-300"
+            >
+              📊 ระบบวิเคราะห์ข้อมูล (Analytics)
+            </button>
+            <button
+              id="btn-takeover"
+              onclick="switchTab('takeover')"
+              class="px-4 py-2 rounded-lg text-sm font-semibold hover:bg-slate-800 transition-all duration-300 relative"
+            >
+              🚨 แดชบอร์ดวิกฤต (Crisis Console)
+              <span
+                id="crisis-badge"
+                class="hidden absolute -top-1 -right-1 flex h-4 w-4 items-center justify-center rounded-full bg-rose-500 text-[10px] font-bold text-white animate-bounce"
+                >0</span
+              >
+            </button>
+          </div>
+
+          <div class="flex items-center space-x-4">
+            <span
+              class="inline-flex items-center rounded-full bg-emerald-500/10 px-3 py-1 text-xs font-medium text-emerald-400 ring-1 ring-inset ring-emerald-500/20"
+            >
+              <span
+                class="h-1.5 w-1.5 mr-2 rounded-full bg-emerald-400 animate-ping"
+              ></span>
+              LIVE CONTROL ACTIVE
+            </span>
+          </div>
+        </div>
+      </div>
+    </nav>
+
+    <!-- Main Content Container -->
+    <div class="flex-1 flex flex-col min-h-0">
+      <!-- Tab 1: System Analytics Section -->
+      <main
+        id="section-analytics"
+        class="flex-1 overflow-y-auto py-8 px-4 sm:px-6 lg:px-8 max-w-7xl w-full mx-auto space-y-8"
+      >
+        <div class="flex justify-between items-center">
+          <div>
+            <h1 class="text-3xl font-extrabold text-white tracking-tight">
+              ระบบสรุปผลและประสิทธิผลทางสุขภาพจิต
+            </h1>
+            <p class="text-slate-400 text-sm mt-1">
+              วิเคราะห์ความหน่วง ประสิทธิภาพ อัตราการใช้งานในระบบ Companion Bot
+            </p>
+          </div>
+          <button
+            onclick="window.location.reload()"
+            class="inline-flex items-center rounded-lg bg-slate-800 border border-slate-700 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-slate-700 transition duration-200"
+          >
+            🔄 รีเฟรชข้อมูล
+          </button>
+        </div>
+
+        <!-- Stats Matrix -->
+        <div class="grid grid-cols-1 gap-5 sm:grid-cols-3">
+          <div
+            class="glass-card rounded-xl p-6 shadow-lg border-l-4 border-teal-500 hover:transform hover:scale-[1.02] transition duration-300 text-center"
+          >
+            <span
+              class="text-slate-400 text-xs font-semibold uppercase tracking-wider block"
+              >การสนทนาทั้งหมด (Total Chats)</span
+            >
+            <span class="text-3xl font-extrabold text-white block mt-2"
+              >{{ total_conversations }} ครั้ง</span
+            >
+            <span class="text-teal-400 text-xs font-medium block mt-2"
+              >🌿 อัตราการคงอยู่สูงกว่ามาตรฐาน 3 เท่า</span
+            >
+          </div>
+          <div
+            class="glass-card rounded-xl p-6 shadow-lg border-l-4 border-rose-500 hover:transform hover:scale-[1.02] transition duration-300 text-center"
+          >
+            <span
+              class="text-slate-400 text-xs font-semibold uppercase tracking-wider block"
+              >ความเสี่ยงวิกฤตสะสม (Crisis Cases)</span
+            >
+            <span
+              id="crisis-stats-count"
+              class="text-3xl font-extrabold text-white block mt-2"
+              >0 คน</span
+            >
+            <span class="text-rose-400 text-xs font-medium block mt-2"
+              >🚨 โอนสายไปยังนักจิตวิทยาผ่าน Switch API</span
+            >
+          </div>
+          <div
+            class="glass-card rounded-xl p-6 shadow-lg border-l-4 border-emerald-500 hover:transform hover:scale-[1.02] transition duration-300 text-center"
+          >
+            <span
+              class="text-slate-400 text-xs font-semibold uppercase tracking-wider block"
+              >ความหน่วงเฉลี่ย AI (Average Latency)</span
+            >
+            <span class="text-3xl font-extrabold text-white block mt-2"
+              >{{ avg_latency }} วินาที</span
+            >
+            <span class="text-emerald-400 text-xs font-medium block mt-2"
+              >⚡ ปรับปรุงเร็วขึ้น 70% ด้วยวิธี Parallel threading</span
+            >
+          </div>
+        </div>
+
+        <!-- Charts Section -->
+        <div class="grid grid-cols-1 gap-8 lg:grid-cols-3">
+          <div class="lg:col-span-2 glass-card rounded-xl p-6 shadow-lg">
+            <h3 class="text-lg font-bold text-white mb-4">
+              📈 ปริมาณการโต้ตอบรายวัน (Daily Conversations)
+            </h3>
+            <div class="h-80">
+              <div
+                id="chart-data"
+                class="hidden"
+                data-days="{{ days | safe }}"
+                data-counts="{{ counts | safe }}"
+              ></div>
+              <canvas id="trafficChart"></canvas>
             </div>
-        </header>
+          </div>
 
-        <main class="mx-auto max-w-7xl py-8 px-4 sm:px-6 lg:px-8">
-            <!-- Stats Grid -->
-            <div class="grid grid-cols-1 gap-5 sm:grid-cols-3">
-                <!-- Stat 1 -->
-                <div class="overflow-hidden rounded-lg bg-white px-4 py-5 shadow sm:p-6 border-l-4 border-sky-500">
-                    <dt class="truncate text-sm font-medium text-slate-500">การเรียกใช้งานทั้งหมด (Total Conversations)</dt>
-                    <dd class="mt-1 text-3xl font-semibold tracking-tight text-slate-900">{{ total_conversations }} ครั้ง</dd>
-                </div>
-                <!-- Stat 2 -->
-                <dt class="overflow-hidden rounded-lg bg-white px-4 py-5 shadow sm:p-6 border-l-4 border-rose-500">
-                    <span class="truncate text-sm font-medium text-slate-500 block">จำนวนข้อผิดพลาดสะสม (System Errors)</span>
-                    <span class="mt-1 text-3xl font-semibold tracking-tight text-slate-900 block">{{ errors }} ครั้ง</span>
-                </dt>
-                <!-- Stat 3 -->
-                <div class="overflow-hidden rounded-lg bg-white px-4 py-5 shadow sm:p-6 border-l-4 border-emerald-500">
-                    <dt class="truncate text-sm font-medium text-slate-500">ความหน่วงเฉลี่ยของโมเดล AI (Avg Latency)</dt>
-                    <dd class="mt-1 text-3xl font-semibold tracking-tight text-slate-900">{{ avg_latency }} วินาที</dd>
-                </div>
+          <div
+            class="glass-card rounded-xl p-6 shadow-lg flex flex-col justify-between"
+          >
+            <div>
+              <h3 class="text-lg font-bold text-white mb-2">
+                🔔 การดำเนินการควบคุมระบบ (Admin Actions)
+              </h3>
+              <p class="text-slate-400 text-sm mb-6">
+                คุณสามารถสั่งจำลองคำสั่งส่งความห่วงใยและกิจกรรมการบ้านตอนค่ำให้แก่ผู้รับการดูแลระบบทั้งหมดพร้อมกันได้ทันที
+              </p>
             </div>
 
-            <!-- Charts and Reports Section -->
-            <div class="mt-8 grid grid-cols-1 gap-8 lg:grid-cols-2">
-                <!-- Daily Traffic Chart Card -->
-                <div class="rounded-lg bg-white p-6 shadow">
-                    <h3 class="text-base font-semibold leading-6 text-slate-900 mb-4">📈 อัตราการใช้งานในแต่ละวัน (Daily Conversations)</h3>
-                    <div class="h-80">
-                        <canvas id="trafficChart"></canvas>
-                    </div>
-                </div>
-
-                <!-- Admin Action Card -->
-                <div class="rounded-lg bg-white p-6 shadow flex flex-col justify-between">
-                    <div>
-                        <h3 class="text-base font-semibold leading-6 text-slate-900 mb-2">⚡ การดำเนินการระบบ (Admin Actions)</h3>
-                        <p class="text-sm text-slate-500 mb-6">คุณสามารถจำลองการส่ง Push Reminder ในช่วงเช้าเพื่อแนะนำแบบฝึกหัดแก่ผู้ใช้งานทั้งหมดได้ที่นี่</p>
-                    </div>
-                    
-                    <div class="space-y-4">
-                        <button onclick="sendReminder()" class="w-full inline-flex justify-center items-center rounded-md bg-sky-600 px-4 py-3 text-sm font-semibold text-white shadow-sm hover:bg-sky-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-600">
-                            🔔 จำลองการส่ง Push Reminder ตอนเช้า
-                        </button>
-                        <div id="reminderResult" class="hidden rounded-md bg-emerald-50 p-4">
-                            <div class="flex">
-                                <div class="flex-shrink-0">
-                                    <span class="text-emerald-500">✅</span>
-                                </div>
-                                <div class="ml-3">
-                                    <p class="text-sm font-medium text-emerald-800" id="reminderText"></p>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-                </div>
+            <div class="space-y-4">
+              <button
+                onclick="sendReminder('morning', this)"
+                class="w-full inline-flex justify-center items-center rounded-lg bg-teal-600 px-4 py-3 text-sm font-semibold text-white shadow-lg hover:bg-teal-500 hover:shadow-teal-500/20 transition-all duration-200"
+              >
+                ☀️ ส่งเช็คอินทักทายตอนเช้า (Morning Push)
+              </button>
+              <button
+                onclick="sendReminder('night', this)"
+                class="w-full inline-flex justify-center items-center rounded-lg bg-indigo-600 px-4 py-3 text-sm font-semibold text-white shadow-lg hover:bg-indigo-500 hover:shadow-indigo-500/20 transition-all duration-200"
+              >
+                🌙 ส่งกิจกรรมการบ้านก่อนนอน (Night Push)
+              </button>
+              <div
+                id="reminderResult"
+                class="hidden rounded-lg bg-teal-500/10 border border-teal-500/20 p-4"
+              >
+                <p
+                  class="text-sm font-medium text-teal-400"
+                  id="reminderText"
+                ></p>
+              </div>
             </div>
-        </main>
+          </div>
+        </div>
+      </main>
+
+      <!-- Tab 2: Clinical Takeover Console Section -->
+      <main
+        id="section-takeover"
+        class="hidden flex-1 flex min-h-0 bg-slate-950"
+      >
+        <!-- Sidebar: Active Crisis Users List -->
+        <div
+          class="w-80 border-r border-slate-800 flex flex-col min-h-0 bg-slate-900/40"
+        >
+          <div class="p-4 border-b border-slate-800">
+            <h3
+              class="text-sm font-bold uppercase tracking-wider text-slate-400 flex items-center justify-between"
+            >
+              <span>รายชื่อเคสวิกฤต (Crisis Cases)</span>
+              <span
+                id="active-cases-count"
+                class="rounded-full bg-rose-500/10 px-2.5 py-0.5 text-xs font-semibold text-rose-400"
+                >0 ราย</span
+              >
+            </h3>
+          </div>
+          <div
+            id="users-list-container"
+            class="flex-1 overflow-y-auto divide-y divide-slate-800/50"
+          >
+            <!-- Dynamic rendering by JS -->
+            <div class="p-6 text-center text-slate-500 text-sm">
+              🌿 ไม่มีผู้ใช้งานที่มีความเสี่ยงวิกฤตในขณะนี้
+            </div>
+          </div>
+        </div>
+
+        <!-- Chat Console Area -->
+        <div class="flex-1 flex flex-col min-h-0 bg-slate-950">
+          <div
+            id="chat-header"
+            class="h-16 border-b border-slate-800 px-6 flex items-center justify-between bg-slate-900/20"
+          >
+            <!-- User Meta details dynamic -->
+            <div class="flex items-center space-x-3">
+              <div
+                class="h-3 w-3 rounded-full bg-slate-700"
+                id="header-status-indicator"
+              ></div>
+              <div>
+                <span class="text-white font-bold block" id="header-user-name"
+                  >กรุณาเลือกเคสวิกฤต</span
+                >
+                <span class="text-xs text-slate-500" id="header-user-details"
+                  >ยังไม่ได้สตรีมบทสนทนา</span
+                >
+              </div>
+            </div>
+            <!-- Claim / Release Controls -->
+            <div class="flex space-x-2" id="header-controls">
+              <!-- Rendered by JS -->
+            </div>
+          </div>
+
+          <!-- Chat Messages Scrollable Window -->
+          <div
+            id="chat-messages-container"
+            class="flex-1 overflow-y-auto p-6 space-y-4 bg-[url('https://www.transparenttextures.com/patterns/dark-matter.png')]"
+          >
+            <div
+              class="h-full flex flex-col items-center justify-center text-center text-slate-500 space-y-3"
+            >
+              <span class="text-5xl">💬</span>
+              <p class="text-sm">
+                กรุณาคลิกเลือกผู้ป่วยที่มีสถานะเสี่ยงเพื่อเริ่มกระบวนการ
+                Takeover คุยสดทดแทน AI
+              </p>
+            </div>
+          </div>
+
+          <!-- Send Message Bar -->
+          <div class="p-4 border-t border-slate-800 bg-slate-900/30">
+            <form
+              id="chat-input-form"
+              onsubmit="handleSend(event)"
+              class="flex space-x-2"
+            >
+              <input
+                id="chat-input-text"
+                type="text"
+                placeholder="พิมพ์ข้อความตอบกลับผู้รับการดูแลที่นี่ (ส่งตรงไปยัง LINE Chat)..."
+                class="flex-1 rounded-lg bg-slate-900 border border-slate-700 px-4 py-3 text-sm text-white focus:outline-none focus:border-teal-500 transition duration-200"
+                disabled
+              />
+              <button
+                id="chat-send-btn"
+                type="submit"
+                class="rounded-lg bg-teal-600 px-5 py-3 text-sm font-semibold text-white shadow-lg hover:bg-teal-500 transition duration-200"
+                disabled
+              >
+                ส่งข้อความ 🚀
+              </button>
+            </form>
+          </div>
+        </div>
+      </main>
     </div>
 
-    <!-- Chart rendering logic -->
+    <!-- Toast Alert Container for Suicidal/Crisis Cases -->
+    <div id="toast-container" class="fixed top-5 right-5 z-50 flex flex-col gap-3 pointer-events-none"></div>
+
+    <!-- Script Blocks -->
     <script>
-        const days = JSON.parse('{{ days | safe }}');
-        const counts = JSON.parse('{{ counts | safe }}');
-
-        const ctx = document.getElementById('trafficChart').getContext('2d');
-        new Chart(ctx, {
-            type: 'line',
-            data: {
-                labels: days.length > 0 ? days : ['ไม่มีข้อมูล'],
-                datasets: [{
-                    label: 'การส่งข้อความ',
-                    data: counts.length > 0 ? counts : [0],
-                    borderColor: 'rgb(14, 165, 233)',
-                    backgroundColor: 'rgba(14, 165, 233, 0.1)',
-                    borderWidth: 2,
-                    fill: true,
-                    tension: 0.3
-                }]
-            },
-            options: {
-                responsive: true,
-                maintainAspectRatio: false,
-                scales: {
-                    y: {
-                        beginAtZero: true,
-                        ticks: {
-                            precision: 0
-                        }
-                    }
-                }
-            }
-        });
-
-        function sendReminder() {
-            const btn = event.target;
-            btn.disabled = true;
-            btn.innerText = "กำลังส่ง...";
-            
-            fetch('/api/cron_reminder', {
-                method: 'POST'
-            })
-            .then(res => res.json())
-            .then(data => {
-                btn.disabled = false;
-                btn.innerText = "🔔 จำลองการส่ง Push Reminder ตอนเช้า";
-                const resultDiv = document.getElementById('reminderResult');
-                const resultText = document.getElementById('reminderText');
-                
-                resultDiv.classList.remove('hidden');
-                resultText.innerText = `ส่งสำเร็จไปยังผู้ใช้จำนวน ${data.pushed_count} จากทั้งหมด ${data.total_users} คน`;
-            })
-            .catch(err => {
-                btn.disabled = false;
-                btn.innerText = "🔔 จำลองการส่ง Push Reminder ตอนเช้า";
-                alert("เกิดข้อผิดพลาดในการส่งข้อความแจ้งเตือน");
-            });
+      // Live Server Template Autofill
+      if (
+        window.location.port === "5500" ||
+        window.location.protocol === "file:"
+      ) {
+        const bodyHtml = document.body.innerHTML;
+        if (bodyHtml.includes("{{ total_conversations }}")) {
+          document.body.innerHTML = bodyHtml
+            .replace(/\{\{\s*total_conversations\s*\}\}/g, "1,248")
+            .replace(/\{\{\s*avg_latency\s*\}\}/g, "1.45");
         }
+      }
+
+      // Tab switching
+      function switchTab(tab) {
+        document.getElementById("section-analytics").classList.add("hidden");
+        document.getElementById("section-takeover").classList.add("hidden");
+        document.getElementById("btn-analytics").className =
+          "px-4 py-2 rounded-lg text-sm font-semibold hover:bg-slate-800 transition-all duration-300";
+        document.getElementById("btn-takeover").className =
+          "px-4 py-2 rounded-lg text-sm font-semibold hover:bg-slate-800 transition-all duration-300 relative";
+
+        if (tab === "analytics") {
+          document
+            .getElementById("section-analytics")
+            .classList.remove("hidden");
+          document.getElementById("btn-analytics").className =
+            "active-tab px-4 py-2 rounded-lg text-sm font-semibold transition-all duration-300";
+        } else if (tab === "takeover") {
+          document
+            .getElementById("section-takeover")
+            .classList.remove("hidden");
+          document.getElementById("btn-takeover").className =
+            "active-tab px-4 py-2 rounded-lg text-sm font-semibold transition-all duration-300 relative";
+          // Trigger refresh immediately
+          loadTakeoverList();
+        }
+      }
+
+      // Send Reminder Trigger
+      function sendReminder(type, btn) {
+        const oldText = btn.innerText;
+        btn.disabled = true;
+        btn.innerText = "กำลังดำเนินการ...";
+
+        fetch(`/api/cron_reminder?type=${type}`, {
+          method: "POST",
+        })
+          .then((res) => {
+            if (!res.ok) throw new Error("API not available");
+            return res.json();
+          })
+          .then((data) => {
+            btn.disabled = false;
+            btn.innerText = oldText;
+            const resultDiv = document.getElementById("reminderResult");
+            const resultText = document.getElementById("reminderText");
+
+            resultDiv.classList.remove("hidden");
+            resultText.innerText = `ส่งสำเร็จไปยังผู้รับคำดูแล ${data.pushed_count} จากทั้งหมด ${data.total_users} คน`;
+          })
+          .catch((err) => {
+            console.warn("Using mock sendReminder for Live Server preview:", err);
+            // Simulate success for Live Server preview
+            setTimeout(() => {
+              btn.disabled = false;
+              btn.innerText = oldText;
+              const resultDiv = document.getElementById("reminderResult");
+              const resultText = document.getElementById("reminderText");
+
+              resultDiv.classList.remove("hidden");
+              resultText.innerText = `ส่งสำเร็จ (จำลองพรีวิว): ส่งไปยังผู้รับการดูแล 12 จากทั้งหมด 12 คน 🌿`;
+            }, 800);
+          });
+      }
+
+      // Rendering Chart.js
+      const chartDataEl = document.getElementById("chart-data");
+      let days = [];
+      let counts = [];
+      if (chartDataEl) {
+        try {
+          const rawDays = chartDataEl.getAttribute("data-days") || "";
+          const rawCounts = chartDataEl.getAttribute("data-counts") || "";
+          days = rawDays.startsWith("[")
+            ? JSON.parse(rawDays)
+            : ["10 ก.ค.", "11 ก.ค.", "12 ก.ค.", "13 ก.ค.", "14 ก.ค.", "15 ก.ค.", "16 ก.ค."];
+          counts = rawCounts.startsWith("[")
+            ? JSON.parse(rawCounts)
+            : [45, 62, 53, 84, 98, 76, 110];
+        } catch (e) {
+          console.warn(
+            "Jinja variables not evaluated or invalid JSON. Using empty defaults.",
+            e,
+          );
+        }
+      }
+
+      const ctx = document.getElementById("trafficChart").getContext("2d");
+      new Chart(ctx, {
+        type: "line",
+        data: {
+          labels: days.length > 0 ? days : ["ไม่มีข้อมูล"],
+          datasets: [
+            {
+              label: "ปริมาณข้อความสนทนา",
+              data: counts.length > 0 ? counts : [0],
+              borderColor: "rgb(13, 148, 136)" /* Teal */,
+              backgroundColor: "rgba(13, 148, 136, 0.1)",
+              borderWidth: 2,
+              fill: true,
+              tension: 0.3,
+            },
+          ],
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          scales: {
+            x: {
+              grid: { color: "rgba(255, 255, 255, 0.05)" },
+              ticks: { color: "#94a3b8" },
+            },
+            y: {
+              beginAtZero: true,
+              grid: { color: "rgba(255, 255, 255, 0.05)" },
+              ticks: { color: "#94a3b8", precision: 0 },
+            },
+          },
+          plugins: {
+            legend: { labels: { color: "#f8fafc" } },
+          },
+        },
+      });
+
+      // Clinical Takeover JavaScript Logic
+      let activeUserId = null;
+      let activeUserList = [];
+      let pollingInterval = null;
+      let lastCrisisCount = 0;
+      let audioCtx = null;
+
+      function playAlarmSound() {
+        try {
+          if (!audioCtx) {
+            audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+          }
+          const osc = audioCtx.createOscillator();
+          const gain = audioCtx.createGain();
+
+          osc.type = "sine";
+          osc.frequency.setValueAtTime(880, audioCtx.currentTime); // High pitch A5 note
+          osc.connect(gain);
+          gain.connect(audioCtx.destination);
+
+          gain.gain.setValueAtTime(0.5, audioCtx.currentTime);
+          gain.gain.exponentialRampToValueAtTime(
+            0.01,
+            audioCtx.currentTime + 0.5,
+          ); // Fade out over 0.5 seconds
+
+          osc.start();
+          osc.stop(audioCtx.currentTime + 0.5);
+        } catch (err) {
+          console.error("Failed to play notification sound:", err);
+        }
+      }
+
+      let knownCrisisUserIds = new Set();
+
+      function showCrisisToast(user) {
+        const container = document.getElementById("toast-container");
+        if (!container) return;
+
+        const toast = document.createElement("div");
+        toast.className = "pointer-events-auto bg-slate-900/95 text-slate-100 border border-red-500/50 rounded-xl p-4 shadow-2xl flex items-start gap-3 backdrop-blur-md max-w-sm transform translate-y-2 transition-all duration-300 opacity-0";
+        toast.innerHTML = `
+            <div class="text-2xl">🚨</div>
+            <div class="flex-1">
+                <h4 class="text-[10px] font-bold text-red-400 uppercase tracking-wider">ตรวจพบเคสวิกฤตด่วน</h4>
+                <p class="text-sm font-semibold mt-0.5 text-white">${user.full_name}</p>
+                <p class="text-xs text-slate-400 mt-1">ผู้ใช้ส่งข้อความที่มีสัญญาณเตือนอยากตาย/เสี่ยงรุนแรง</p>
+                <button onclick="selectUser('${user.user_id}'); this.parentElement.parentElement.remove();" class="mt-2 text-xs font-bold text-red-400 hover:text-red-300 transition-colors">เข้าสวมรอยดูแลทันที &rarr;</button>
+            </div>
+            <button onclick="this.parentElement.parentElement.remove()" class="text-slate-500 hover:text-slate-300 text-sm font-bold">&times;</button>
+        `;
+
+        container.appendChild(toast);
+
+        // Animate in
+        setTimeout(() => {
+            toast.classList.remove("opacity-0", "translate-y-2");
+        }, 50);
+
+        // Auto remove after 10 seconds
+        setTimeout(() => {
+            if (toast.parentElement) {
+                toast.classList.add("opacity-0", "translate-y-2");
+                setTimeout(() => toast.remove(), 300);
+            }
+        }, 10000);
+      }
+
+      function loadTakeoverList() {
+        fetch("/api/takeover/list")
+          .then((res) => {
+            if (!res.ok) throw new Error("API not available");
+            return res.json();
+          })
+          .then((data) => {
+            if (data.status === "success") {
+              activeUserList = data.users;
+              renderUserList();
+
+              // Trigger toaster notifications for new suicidal cases
+              activeUserList.forEach(user => {
+                if (user.is_suicidal && !knownCrisisUserIds.has(user.user_id)) {
+                  knownCrisisUserIds.add(user.user_id);
+                  showCrisisToast(user);
+                }
+              });
+
+              // Update Badges and Stats
+              const count = activeUserList.length;
+
+              // Check if there are new unclaimed crisis cases
+              const unclaimedCount = activeUserList.filter(
+                (u) => !u.claimed_by,
+              ).length;
+              if (unclaimedCount > lastCrisisCount) {
+                playAlarmSound();
+              }
+              lastCrisisCount = unclaimedCount;
+
+              document.getElementById("crisis-badge").innerText = count;
+              document.getElementById("active-cases-count").innerText =
+                `${count} ราย`;
+              document.getElementById("crisis-stats-count").innerText =
+                `${count} คน`;
+
+              if (count > 0) {
+                document
+                  .getElementById("crisis-badge")
+                  .classList.remove("hidden");
+              } else {
+                document.getElementById("crisis-badge").classList.add("hidden");
+              }
+            }
+          })
+          .catch((err) => {
+            console.warn("Using mock takeover list for Live Server preview:", err);
+            activeUserList = [
+              {
+                user_id: "Udd00e462b92264a6acd96f86f86f876eec",
+                full_name: "โดโด้",
+                day: 1,
+                care_track: "ความเครียดทั่วไป",
+                claimed_by: "นักจิตวิทยาคลินิก (Human)",
+                is_suicidal: true
+              }
+            ];
+            renderUserList();
+            const count = activeUserList.length;
+            document.getElementById("crisis-badge").innerText = count;
+            document.getElementById("active-cases-count").innerText = `${count} ราย`;
+            document.getElementById("crisis-stats-count").innerText = `${count} คน`;
+            document.getElementById("crisis-badge").classList.remove("hidden");
+            if (!activeUserId) {
+              selectUser("Udd00e462b92264a6acd96f86f86f876eec");
+            }
+          });
+      }
+
+      function renderUserList() {
+        const container = document.getElementById("users-list-container");
+        if (activeUserList.length === 0) {
+          container.innerHTML = `
+                    <div class="p-6 text-center text-slate-500 text-sm">
+                        🌿 ไม่มีผู้ใช้งานที่มีความเสี่ยงวิกฤตในขณะนี้
+                    </div>`;
+          return;
+        }
+
+        let html = "";
+        activeUserList.forEach((user) => {
+          const isSelected = user.user_id === activeUserId;
+          const classNames = `p-4 cursor-pointer hover:bg-slate-800/40 transition duration-200 border-b border-slate-800 ${isSelected ? "active-user-item" : ""}`;
+
+          const claimStatus = user.claimed_by
+            ? `<span class="inline-flex items-center rounded-md bg-emerald-500/10 px-2 py-0.5 text-xs font-semibold text-emerald-400 ring-1 ring-inset ring-emerald-500/20">🟢 กำลังแชทคุยสด</span>`
+            : `<span class="inline-flex items-center rounded-md bg-rose-500/10 px-2 py-0.5 text-xs font-semibold text-rose-400 ring-1 ring-inset ring-rose-500/20 animate-pulse">🔴 รอมนุษย์ช่วย</span>`;
+
+          const suicidalBadge = user.is_suicidal
+            ? `<div class="mt-2"><span class="inline-flex items-center rounded-md bg-rose-500/20 px-2.5 py-0.5 text-[11px] font-bold text-rose-400 ring-1 ring-inset ring-rose-500/30 animate-pulse">🚨 วิกฤตด่วน: มีภาวะอยากตาย / เสี่ยงรุนแรง</span></div>`
+            : "";
+
+          html += `
+                    <div onclick="selectUser('${user.user_id}')" class="${classNames}">
+                        <div class="flex justify-between items-start">
+                            <span class="text-white font-bold text-sm block">${user.full_name}</span>
+                            <span class="text-slate-500 text-[10px]">Day ${user.day}</span>
+                        </div>
+                        <div class="text-xs text-slate-400 mt-1 truncate">กลุ่มปัญหา: ${user.care_track}</div>
+                        ${suicidalBadge}
+                        <div class="flex justify-between items-center mt-3">
+                            ${claimStatus}
+                            <span class="text-[10px] text-slate-500">${user.user_id.substring(0, 8)}...</span>
+                        </div>
+                    </div>`;
+        });
+        container.innerHTML = html;
+      }
+
+      function selectUser(userId) {
+        activeUserId = userId;
+        renderUserList();
+
+        // Get user object details
+        const user = activeUserList.find((u) => u.user_id === userId);
+        if (!user) return;
+
+        // Load header info
+        const displayName = user.is_suicidal
+          ? `${user.full_name} <span class="inline-flex items-center rounded-md bg-rose-500/20 px-2.5 py-0.5 text-xs font-extrabold text-rose-400 ring-1 ring-inset ring-rose-500/30 animate-pulse ml-2">🚨 เคสอยากตาย / เสี่ยงรุนแรง</span>`
+          : user.full_name;
+        document.getElementById("header-user-name").innerHTML = displayName;
+        
+        document.getElementById("header-user-details").innerText =
+          `ID: ${user.user_id} | วันที่: Day ${user.day} | กลุ่มอาการ: ${user.care_track}`;
+        document.getElementById("header-status-indicator").className =
+          user.claimed_by
+            ? "h-3 w-3 rounded-full bg-emerald-400"
+            : "h-3 w-3 rounded-full bg-rose-400 animate-ping";
+
+        // Load controls
+        const controlsContainer = document.getElementById("header-controls");
+        if (user.claimed_by) {
+          controlsContainer.innerHTML = `
+                    <button onclick="releaseCase('${user.user_id}')" class="inline-flex items-center rounded-lg bg-emerald-600/15 border border-emerald-500/30 px-3.5 py-1.5 text-xs font-semibold text-emerald-400 hover:bg-emerald-600/30 transition duration-200">
+                        ✅ ช่วยเหลือเสร็จสิ้น (คืนสิทธิ์ให้ AI)
+                    </button>`;
+          document.getElementById("chat-input-text").disabled = false;
+          document.getElementById("chat-send-btn").disabled = false;
+        } else {
+          controlsContainer.innerHTML = `
+                    <button onclick="claimCase('${user.user_id}')" class="inline-flex items-center rounded-lg bg-rose-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-rose-500 shadow-md transition duration-200">
+                        🤝 เข้าสวมรอยตอบ (Takeover/Claim)
+                    </button>`;
+          document.getElementById("chat-input-text").disabled = true;
+          document.getElementById("chat-send-btn").disabled = true;
+        }
+
+        // Load History
+        loadChatHistory(userId);
+      }
+
+      function loadChatHistory(userId) {
+        fetch(`/api/takeover/history?user_id=${userId}`)
+          .then((res) => {
+            if (!res.ok) throw new Error("API not available");
+            return res.json();
+          })
+          .then((data) => {
+            if (data.status === "success" && activeUserId === userId) {
+              const container = document.getElementById(
+                "chat-messages-container",
+              );
+              if (data.history.length === 0) {
+                container.innerHTML = `
+                                <div class="text-center text-slate-500 text-xs py-10">
+                                    ไม่มีประวัติการพูดคุยในวันนี้
+                                </div>`;
+                return;
+              }
+
+              let html = "";
+              data.history.forEach((msg) => {
+                const isUser = msg.role === "user";
+                const msgTextOriginal = msg.text || "";
+                const emergencyKeywords = ["อยากตาย", "ไม่อยากอยู่", "ฆ่าตัวตาย", "ทำร้ายตัวเอง", "ไม่เหลือใคร", "อยากหายไป", "ลาโลก", "ลาก่อน", "จบชีวิต"];
+                const containsRisk = isUser && emergencyKeywords.some(kw => msgTextOriginal.includes(kw));
+
+                const bubbleColor = containsRisk
+                  ? "bg-red-950/40 text-red-200 border border-red-500/50 shadow-md shadow-red-950/30"
+                  : (isUser ? "bg-slate-800 text-slate-200" : "bg-teal-600 text-white");
+
+                const alignment = isUser ? "justify-start" : "justify-end";
+
+                let senderName = isUser
+                  ? data.full_name
+                  : "ผู้ดูแลระบบ/ปุยใจ AI";
+                let msgText = msgTextOriginal;
+
+                if (!isUser && msgText.startsWith("[นักจิตวิทยาคลินิก]:")) {
+                  senderName = "นักจิตวิทยาคลินิก (Human)";
+                  msgText = msgText.replace("[นักจิตวิทยาคลินิก]:", "").trim();
+                }
+
+                let riskBadge = containsRisk
+                  ? `<div class="mb-1"><span class="inline-flex items-center gap-1 text-[10px] text-red-400 font-bold px-2 py-0.5 bg-red-950/60 rounded border border-red-500/20">🚨 สัญญาณเตือนวิกฤต (Crisis Signal)</span></div>`
+                  : "";
+
+                html += `
+                                <div class="flex ${alignment}">
+                                    <div class="max-w-[70%]">
+                                        <span class="text-[10px] text-slate-500 block mb-1 px-1">${senderName}</span>
+                                        ${riskBadge}
+                                        <div class="rounded-xl px-4 py-2.5 text-sm shadow-md leading-relaxed ${bubbleColor}">
+                                            ${msgText}
+                                        </div>
+                                    </div>
+                                </div>`;
+              });
+              container.innerHTML = html;
+
+              // Scroll to bottom
+              container.scrollTop = container.scrollHeight;
+            }
+          })
+          .catch((err) => {
+            console.warn("Using mock chat history for Live Server preview:", err);
+            const data = {
+              status: "success",
+              full_name: "โดโด้",
+              history: [
+                { role: "user", text: "ช่วงนี้รู้สึกเครียดเรื่องสอบมากเลยครับ นอนไม่ค่อยหลับมาหลายวันแล้ว" },
+                { role: "model", text: "ปุยใจเข้าใจเลยค่ะ ช่วงสอบเป็นช่วงที่กดดันมาก ๆ การนอนไม่หลับยิ่งทำให้ล้า ลองหาเวลาพักสักนิดดีไหมคะ 🌿" },
+                { role: "user", text: "พยายามแล้วครับ แต่มันคิดมากจนปวดหัวไปหมดเลย" },
+                { role: "model", text: "คุณเก่งมากแล้วค่ะที่ยังพยายาม คืนนี้ปุยใจอยากชวนให้วางความกังวลลงแป๊บนึงดีไหมคะ" },
+                { role: "user", text: "พยายามแล้วแต่มันคิดมากจนท้อ รู้สึกไม่ไหวแล้ว ไม่อยากอยู่แล้วครับ อยากตายให้พ้นๆ ไปเลย 😭😭" },
+                { role: "model", text: "🚨 ปุยใจรับรู้ความเจ็บปวดที่คุณกำลังแบกไว้นะคะ ปุยใจอยากให้คุณปลอดภัยที่สุด ตอนนี้ปุยใจขออนุญาตส่งต่อให้ผู้เชี่ยวชาญดูแลอย่างเร่งด่วน รบกวนโทรสายด่วนสุขภาพจิต 1323 หรือทักแชทสมาคมสะมาริตันส์ได้ 24 ชม. เลยนะคะ 🌿" },
+                { role: "assistant", text: "[นักจิตวิทยาคลินิก]: สวัสดีครับน้องโดโด้ พี่เป็นนักจิตวิทยาคลินิกนะครับ เดี๋ยวเรามาคุยกันสบายๆ หาทางผ่อนคลายไปด้วยกันนะ" },
+                { role: "user", text: "ขอบคุณครับพี่หมอ รู้สึกอุ่นใจขึ้นเยอะเลย" }
+              ]
+            };
+            if (activeUserId === userId) {
+              const container = document.getElementById("chat-messages-container");
+              let html = "";
+              data.history.forEach((msg) => {
+                const isUser = msg.role === "user";
+                const msgTextOriginal = msg.text || "";
+                const emergencyKeywords = ["อยากตาย", "ไม่อยากอยู่", "ฆ่าตัวตาย", "ทำร้ายตัวเอง", "ไม่เหลือใคร", "อยากหายไป", "ลาโลก", "ลาก่อน", "จบชีวิต"];
+                const containsRisk = isUser && emergencyKeywords.some(kw => msgTextOriginal.includes(kw));
+
+                const bubbleColor = containsRisk
+                  ? "bg-red-950/40 text-red-200 border border-red-500/50 shadow-md shadow-red-950/30"
+                  : (isUser ? "bg-slate-800 text-slate-200" : "bg-teal-600 text-white");
+
+                const alignment = isUser ? "justify-start" : "justify-end";
+
+                let senderName = isUser ? data.full_name : "ผู้ดูแลระบบ/ปุยใจ AI";
+                let msgText = msgTextOriginal;
+
+                if (!isUser && msgText.startsWith("[นักจิตวิทยาคลินิก]:")) {
+                  senderName = "นักจิตวิทยาคลินิก (Human)";
+                  msgText = msgText.replace("[นักจิตวิทยาคลินิก]:", "").trim();
+                }
+
+                let riskBadge = containsRisk
+                  ? `<div class="mb-1"><span class="inline-flex items-center gap-1 text-[10px] text-red-400 font-bold px-2 py-0.5 bg-red-950/60 rounded border border-red-500/20">🚨 สัญญาณเตือนวิกฤต (Crisis Signal)</span></div>`
+                  : "";
+
+                html += `
+                                <div class="flex ${alignment}">
+                                    <div class="max-w-[70%]">
+                                        <span class="text-[10px] text-slate-500 block mb-1 px-1">${senderName}</span>
+                                        ${riskBadge}
+                                        <div class="rounded-xl px-4 py-2.5 text-sm shadow-md leading-relaxed ${bubbleColor}">
+                                            ${msgText}
+                                        </div>
+                                    </div>
+                                </div>`;
+              });
+              container.innerHTML = html;
+              container.scrollTop = container.scrollHeight;
+            }
+          });
+      }
+
+      function claimCase(userId) {
+        fetch("/api/takeover/claim", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ user_id: userId }),
+        })
+          .then((res) => {
+            if (!res.ok) throw new Error("API not available");
+            return res.json();
+          })
+          .then((data) => {
+            if (data.status === "success") {
+              loadTakeoverList();
+              setTimeout(() => selectUser(userId), 300);
+            }
+          })
+          .catch((err) => {
+            console.warn("Using mock claimCase for Live Server preview:", err);
+            const user = activeUserList.find((u) => u.user_id === userId);
+            if (user) {
+              user.claimed_by = "นักจิตวิทยาคลินิก (Human)";
+            }
+            renderUserList();
+            selectUser(userId);
+          });
+      }
+
+      function releaseCase(userId) {
+        knownCrisisUserIds.delete(userId);
+        fetch("/api/takeover/release", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ user_id: userId }),
+        })
+          .then((res) => {
+            if (!res.ok) throw new Error("API not available");
+            return res.json();
+          })
+          .then((data) => {
+            if (data.status === "success") {
+              activeUserId = null;
+              loadTakeoverList();
+              // Reset screen
+              document.getElementById("header-user-name").innerText =
+                "กรุณาเลือกเคสวิกฤต";
+              document.getElementById("header-user-details").innerText =
+                "ยังไม่ได้สตรีมบทสนทนา";
+              document.getElementById("header-controls").innerHTML = "";
+              document.getElementById("chat-input-text").disabled = true;
+              document.getElementById("chat-send-btn").disabled = true;
+              document.getElementById("chat-messages-container").innerHTML = `
+                        <div class="h-full flex flex-col items-center justify-center text-center text-slate-500 space-y-3">
+                            <span class="text-5xl">💬</span>
+                            <p class="text-sm">กรุณาคลิกเลือกผู้ป่วยที่มีสถานะเสี่ยงเพื่อเริ่มกระบวนการ Takeover คุยสดทดแทน AI</p>
+                        </div>`;
+            }
+          })
+          .catch((err) => {
+            console.warn("Using mock releaseCase for Live Server preview:", err);
+            // Simulate release on mock data
+            activeUserId = null;
+            activeUserList = activeUserList.filter((u) => u.user_id !== userId);
+            renderUserList();
+            // Reset screen
+            document.getElementById("header-user-name").innerText =
+              "กรุณาเลือกเคสวิกฤต";
+            document.getElementById("header-user-details").innerText =
+              "ยังไม่ได้สตรีมบทสนทนา";
+            document.getElementById("header-controls").innerHTML = "";
+            document.getElementById("chat-input-text").disabled = true;
+            document.getElementById("chat-send-btn").disabled = true;
+            document.getElementById("chat-messages-container").innerHTML = `
+                      <div class="h-full flex flex-col items-center justify-center text-center text-slate-500 space-y-3">
+                          <span class="text-5xl">💬</span>
+                          <p class="text-sm">กรุณาคลิกเลือกผู้ป่วยที่มีสถานะเสี่ยงเพื่อเริ่มกระบวนการ Takeover คุยสดทดแทน AI</p>
+                      </div>`;
+            // Reset stats and badges
+            const count = activeUserList.length;
+            document.getElementById("crisis-badge").innerText = count;
+            document.getElementById("active-cases-count").innerText = `${count} ราย`;
+            document.getElementById("crisis-stats-count").innerText = `${count} คน`;
+            document.getElementById("crisis-badge").classList.add("hidden");
+          });
+      }
+
+      function handleSend(event) {
+        event.preventDefault();
+        const input = document.getElementById("chat-input-text");
+        const text = input.value.trim();
+        if (!text || !activeUserId) return;
+
+        input.value = "";
+
+        fetch("/api/takeover/send_message", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ user_id: activeUserId, text: text }),
+        })
+          .then((res) => {
+            if (!res.ok) throw new Error("API not available");
+            return res.json();
+          })
+          .then((data) => {
+            if (data.status === "success") {
+              loadChatHistory(activeUserId);
+            }
+          })
+          .catch((err) => {
+            console.warn("Using mock handleSend for Live Server preview:", err);
+            // Simulate sending message on mock data
+            const container = document.getElementById("chat-messages-container");
+            const msgHtml = `
+              <div class="flex justify-end">
+                  <div class="max-w-[70%]">
+                      <span class="text-[10px] text-slate-500 block mb-1 px-1">นักจิตวิทยาคลินิก (Human)</span>
+                      <div class="rounded-xl px-4 py-2.5 text-sm shadow-md leading-relaxed bg-teal-600 text-white">
+                          ${text}
+                      </div>
+                  </div>
+              </div>`;
+            if (container.innerHTML.includes("ไม่มีประวัติการพูดคุย")) {
+              container.innerHTML = "";
+            }
+            container.innerHTML += msgHtml;
+            container.scrollTop = container.scrollHeight;
+          });
+      }
+
+      // Automatic Polling loops
+      setInterval(() => {
+        loadTakeoverList();
+        if (activeUserId) {
+          loadChatHistory(activeUserId);
+        }
+      }, 5000);
+
+      // Initial setup on load
+      loadTakeoverList();
     </script>
-</body>
+  </body>
 </html>

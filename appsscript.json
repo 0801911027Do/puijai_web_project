@@ -1,0 +1,29 @@
+{
+  "timeZone": "Asia/Bangkok",
+  "dependencies": {
+    "libraries": [
+      {
+        "userSymbol": "MyCustomLibrary",
+        "version": "1",
+        "libraryId": "1Yk7_tT9CLG18DHYQ8GUd_9L6gL3jwWqP4R0me2rzhJ0_fqoxpQqPNeFy",
+        "developmentMode": false
+      }
+    ],
+    "enabledAdvancedServices": [
+      {
+        "userSymbol": "AdSense",
+        "version": "v2",
+        "serviceId": "adsense"
+      }
+    ]
+  },
+  "exceptionLogging": "STACKDRIVER",
+  "runtimeVersion": "V8",
+  "webapp": {
+    "executeAs": "USER_DEPLOYING",
+    "access": "ANYONE_ANONYMOUS"
+  },
+  "oauthScopes": [
+    "https://www.googleapis.com/auth/script.external_request"
+  ]
+}
