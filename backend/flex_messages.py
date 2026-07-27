@@ -1,5 +1,4 @@
 import json
-from config import ST5_QUESTIONS
 
 PRIMARY_BG = "#f4f9ff"
 PRIMARY_SURFACE = "#f8fbff"
@@ -278,25 +277,16 @@ def get_breathing_flex_message(score=None):
         },
         "footer": {
             "type": "box",
-            "layout": "horizontal",
+            "layout": "vertical",
             "spacing": "sm",
             "contents": [
                 {
                     "type": "button",
                     "action": {
-                        "type": "message",
-                        "label": "ทำเสร็จแล้วครับ 👨‍💼",
-                        "text": "ทำเสร็จแล้วครับ 🌿"
-                    },
-                    "style": "primary",
-                    "color": PRIMARY_ACCENT
-                },
-                {
-                    "type": "button",
-                    "action": {
-                        "type": "message",
-                        "label": "ทำเสร็จแล้วค่ะ 👩‍💼",
-                        "text": "ทำเสร็จแล้วค่ะ 🌿"
+                        "type": "postback",
+                        "label": "✅ ทำเสร็จแล้ว 🌿",
+                        "data": json.dumps({"button_id": "confirm_breathing", "text": "ทำเสร็จแล้ว 🌿"}),
+                        "displayText": "ทำเสร็จแล้ว 🌿"
                     },
                     "style": "primary",
                     "color": PRIMARY_ACCENT
@@ -306,8 +296,17 @@ def get_breathing_flex_message(score=None):
         }
     }
 
-def get_homework_flex_message(day, task_data):
-    if not task_data or not task_data.get('task'): return None
+def get_homework_flex_message(day, task_data=None):
+    if not task_data:
+        try:
+            from activities.night import daily_tasks
+            task_data = daily_tasks.get(day, {"task": "ลองอบกอดตัวเองและฝึกสร้างนิสัยรักตัวเอง พร้อมเข้าใจความเป็นคุณ"})
+        except Exception:
+            task_data = {"task": "ลองอบกอดตัวเองและฝึกสร้างนิสัยรักตัวเอง พร้อมเข้าใจความเป็นคุณ"}
+    elif isinstance(task_data, str):
+        task_data = {"task": task_data}
+
+    task_text = task_data.get('task', 'ลองอบกอดตัวเองและฝึกสร้างนิสัยรักตัวเอง พร้อมเข้าใจความเป็นคุณ')
     return {
         "type": "bubble", "size": "mega",
         "header": { "type": "box", "layout": "vertical", "contents": [
@@ -316,7 +315,7 @@ def get_homework_flex_message(day, task_data):
         "body": { "type": "box", "layout": "vertical", "spacing": "md", "contents": [
             { "type": "box", "layout": "vertical", "contents": [
                 { "type": "text", "text": "📖 ชวนทำกิจกรรมพักใจ", "weight": "bold", "size": "sm", "color": PRIMARY_TEXT },
-                { "type": "text", "text": task_data['task'], "size": "xs", "color": MUTED_TEXT, "wrap": True }
+                { "type": "text", "text": task_text, "size": "xs", "color": MUTED_TEXT, "wrap": True, "margin": "xs" }
             ]}
         ], "paddingAll": "20px" },
         "footer": { "type": "box", "layout": "vertical", "spacing": "sm", "contents": [
@@ -324,9 +323,16 @@ def get_homework_flex_message(day, task_data):
         ], "paddingAll": "16px" }
     }
 
-def get_st5_flex_message(type_st5, st5_url):
-    title = "แบบสอบถามเกี่ยวกับการเมตตากรุณาต่อตนเอง (D1 : ก่อนการทดสอบ)" if type_st5 == 'pre' else "ประเมินความเครียด (ST-5) สรุปผล"
-    header_text = "📝 แบบสอบถาม D1 (ก่อนการทดสอบ)" if type_st5 == 'pre' else "📝 แบบประเมิน ST-5"
+def get_d1_flex_message(type_d1='pre', d1_url=None):
+    if not d1_url:
+        try:
+            from config import GOOGLE_FORM_D1_URL
+            d1_url = GOOGLE_FORM_D1_URL
+        except Exception:
+            d1_url = "https://docs.google.com/forms/d/e/1FAIpQLSdWRkj30Y5LvZBa5LG3ojsUaziHg0YKsMA3rmzXRuCZXwydSA/viewform?usp=dialog"
+
+    title = "แบบสอบถามเกี่ยวกับการเมตตากรุณาต่อตนเอง (D1 : ก่อนการทดสอบ)" if type_d1 == 'pre' else "แบบสอบถามเกี่ยวกับการเมตตากรุณาต่อตนเอง (D1 : หลังการทดสอบ)"
+    header_text = "📝 แบบสอบถาม D1 (ก่อนการทดสอบ)" if type_d1 == 'pre' else "📝 แบบสอบถาม D1"
     return {
         "type": "bubble",
         "header": { "type": "box", "layout": "vertical", "contents": [
@@ -334,34 +340,34 @@ def get_st5_flex_message(type_st5, st5_url):
         ], "backgroundColor": PRIMARY_BG, "paddingAll": "16px" },
         "body": { "type": "box", "layout": "vertical", "contents": [
             { "type": "text", "text": title, "weight": "bold", "size": "md", "color": PRIMARY_TEXT, "wrap": True },
-            { "type": "text", "text": "ปุยใจขอรบกวนเวลาสักครู่ เพื่อทำแบบสอบถามเกี่ยวกับการเมตตากรุณาต่อตนเอง (D1 : ก่อนการทดสอบ) ผ่าน Google Form นะคะ 🌿", "size": "sm", "color": MUTED_TEXT, "wrap": True, "margin": "md" }
+            { "type": "text", "text": "ปุยใจขอรบกวนเวลาสักครู่ เพื่อทำแบบสอบถามเกี่ยวกับการเมตตากรุณาต่อตนเอง (D1) ผ่าน Google Form นะคะ 🌿", "size": "sm", "color": MUTED_TEXT, "wrap": True, "margin": "md" }
         ], "paddingAll": "20px" },
         "footer": { "type": "box", "layout": "vertical", "spacing": "sm", "contents": [
             { 
                 "type": "button", 
                 "action": { 
                     "type": "uri", 
-                    "label": "เริ่มทำแบบสอบถาม 📝", 
-                    "uri": st5_url
+                    "label": "เริ่มทำแบบสอบถาม D1 📝", 
+                    "uri": d1_url
                 }, 
                 "style": "primary", 
-                "color": "#4f46e5" 
+                "color": PRIMARY_ACCENT 
             },
             { 
                 "type": "button", 
                 "action": { 
                     "type": "postback", 
                     "label": "กดยืนยันเมื่อทำเสร็จ 🌿", 
-                    "data": json.dumps({"button_id": f"confirm_st5_{type_st5}", "text": f"ยืนยันทำ ST-5 {'ก่อนเริ่ม' if type_st5 == 'pre' else 'หลังกิจกรรม'}"}),
-                    "displayText": f"ยืนยันทำ ST-5 {'ก่อนเริ่ม' if type_st5 == 'pre' else 'หลังกิจกรรม'}"
+                    "data": json.dumps({"button_id": f"confirm_d1_{type_d1}", "text": f"ยืนยันทำ D1 {'ก่อนเริ่ม' if type_d1 == 'pre' else 'หลังกิจกรรม'}"}),
+                    "displayText": f"ยืนยันทำ D1 {'ก่อนเริ่ม' if type_d1 == 'pre' else 'หลังกิจกรรม'}"
                 }, 
                 "style": "secondary", 
-                "color": "#4f46e5" 
+                "color": PRIMARY_ACCENT 
             }
         ], "paddingAll": "16px" }
     }
 
-def get_st5_question_flex_message(q_num, q_text, type_st5='pre'):
+def get_d1_question_flex_message(q_num, q_text, type_d1='pre'):
     return {
         "type": "bubble",
         "header": { "type": "box", "layout": "vertical", "contents": [
@@ -376,57 +382,57 @@ def get_st5_question_flex_message(q_num, q_text, type_st5='pre'):
                 "action": { 
                     "type": "postback", 
                     "label": "แทบไม่มี (0 คะแนน)", 
-                    "data": json.dumps({"button_id": f"st5_{type_st5}_q{q_num}_0", "text": f"ข้อ {q_num}: แทบไม่มี (0 คะแนน)"}),
+                    "data": json.dumps({"button_id": f"d1_{type_d1}_q{q_num}_0", "text": f"ข้อ {q_num}: แทบไม่มี (0 คะแนน)"}),
                     "displayText": f"ข้อ {q_num}: แทบไม่มี (0 คะแนน)"
                 }, 
                 "style": "secondary", 
-                "color": "#4f46e5" 
+                "color": PRIMARY_ACCENT 
             },
             { 
                 "type": "button", 
                 "action": { 
                     "type": "postback", 
                     "label": "เป็นบางครั้ง (1 คะแนน)", 
-                    "data": json.dumps({"button_id": f"st5_{type_st5}_q{q_num}_1", "text": f"ข้อ {q_num}: เป็นบางครั้ง (1 คะแนน)"}),
+                    "data": json.dumps({"button_id": f"d1_{type_d1}_q{q_num}_1", "text": f"ข้อ {q_num}: เป็นบางครั้ง (1 คะแนน)"}),
                     "displayText": f"ข้อ {q_num}: เป็นบางครั้ง (1 คะแนน)"
                 }, 
                 "style": "secondary", 
-                "color": "#4f46e5" 
+                "color": PRIMARY_ACCENT 
             },
             { 
                 "type": "button", 
                 "action": { 
                     "type": "postback", 
                     "label": "เป็นบ่อยครั้ง (2 คะแนน)", 
-                    "data": json.dumps({"button_id": f"st5_{type_st5}_q{q_num}_2", "text": f"ข้อ {q_num}: เป็นบ่อยครั้ง (2 คะแนน)"}),
+                    "data": json.dumps({"button_id": f"d1_{type_d1}_q{q_num}_2", "text": f"ข้อ {q_num}: เป็นบ่อยครั้ง (2 คะแนน)"}),
                     "displayText": f"ข้อ {q_num}: เป็นบ่อยครั้ง (2 คะแนน)"
                 }, 
                 "style": "secondary", 
-                "color": "#4f46e5" 
+                "color": PRIMARY_ACCENT 
             },
             { 
                 "type": "button", 
                 "action": { 
                     "type": "postback", 
                     "label": "เป็นประจำ (3 คะแนน)", 
-                    "data": json.dumps({"button_id": f"st5_{type_st5}_q{q_num}_3", "text": f"ข้อ {q_num}: เป็นประจำ (3 คะแนน)"}),
+                    "data": json.dumps({"button_id": f"d1_{type_d1}_q{q_num}_3", "text": f"ข้อ {q_num}: เป็นประจำ (3 คะแนน)"}),
                     "displayText": f"ข้อ {q_num}: เป็นประจำ (3 คะแนน)"
                 }, 
                 "style": "secondary", 
-                "color": "#4f46e5" 
+                "color": PRIMARY_ACCENT 
             }
         ], "paddingAll": "16px" }
     }
 
-def get_st5_results_flex_message(type_st5, score, level):
+def get_d1_results_flex_message(type_d1, score, level):
     return {
         "type": "bubble",
         "header": { "type": "box", "layout": "vertical", "contents": [
             { "type": "text", "text": "📝 บันทึกข้อมูลสำเร็จ", "weight": "bold", "color": PRIMARY_ACCENT_DARK, "size": "lg" }
         ], "backgroundColor": PRIMARY_BG, "paddingAll": "16px" },
         "body": { "type": "box", "layout": "vertical", "spacing": "md", "contents": [
-            { "type": "text", "text": "แบบประเมินสุขภาพใจเสร็จเรียบร้อยค่ะ", "weight": "bold", "size": "md", "color": PRIMARY_TEXT },
-            { "type": "text", "text": "ขอบคุณที่คุณสละเวลาทำแบบประเมินความเครียด (ST-5) นี้นะคะ ปุยใจได้นำข้อมูลนี้บันทึกเข้าระบบดูแลใจหลังบ้านอย่างปลอดภัยเรียบร้อยแล้วค่ะ การอนุญาตให้ตัวเองได้สำรวจและรับรู้ความรู้สึกของกายและใจในวันนี้ ถือเป็นก้าวเริ่มต้นที่ยอดเยี่ยมและสำคัญมากเลยนะคะ 🌿", "size": "sm", "color": SECONDARY_TEXT, "wrap": True }
+            { "type": "text", "text": "แบบสอบถาม D1 เรียบร้อยค่ะ", "weight": "bold", "size": "md", "color": PRIMARY_TEXT },
+            { "type": "text", "text": "ขอบคุณที่คุณสละเวลาทำแบบสอบถาม D1 นี้นะคะ ปุยใจได้นำข้อมูลนี้บันทึกเข้าระบบดูแลใจหลังบ้านอย่างปลอดภัยเรียบร้อยแล้วค่ะ การอนุญาตให้ตัวเองได้สำรวจและรับรู้ความรู้สึกของกายและใจในวันนี้ ถือเป็นก้าวเริ่มต้นที่ยอดเยี่ยมและสำคัญมากเลยนะคะ 🌿", "size": "sm", "color": SECONDARY_TEXT, "wrap": True }
         ], "paddingAll": "20px" },
         "footer": { "type": "box", "layout": "vertical", "contents": [
             { 
@@ -434,7 +440,7 @@ def get_st5_results_flex_message(type_st5, score, level):
                 "action": { 
                     "type": "postback", 
                     "label": "คุยกับปุยใจต่อ 🌿", 
-                    "data": json.dumps({"button_id": f"done_st5_{type_st5}", "text": "บันทึกผลการประเมินและคุยต่อ 🌿"}),
+                    "data": json.dumps({"button_id": f"done_d1_{type_d1}", "text": "บันทึกผลการประเมินและคุยต่อ 🌿"}),
                     "displayText": "คุยกับปุยใจต่อ 🌿"
                 }, 
                 "style": "primary", 
@@ -463,7 +469,14 @@ def get_crisis_flex_message(mos_phone=None):
         }
     }
 
-def get_rq_flex_message(rq_url):
+def get_d7_flex_message(d7_url=None):
+    if not d7_url:
+        try:
+            from config import GOOGLE_FORM_D7_URL
+            d7_url = GOOGLE_FORM_D7_URL
+        except Exception:
+            d7_url = "https://docs.google.com/forms/d/e/1FAIpQLSchTcCBae1-R3e8SOFbM2zBSDNcgVncnQfEFv_VyA2vy1_5wA/viewform?usp=dialog"
+
     return {
         "type": "bubble",
         "header": {
@@ -479,12 +492,30 @@ def get_rq_flex_message(rq_url):
         },
         "footer": {
             "type": "box", "layout": "vertical", "spacing": "sm", "contents": [
-                { "type": "button", "action": { "type": "uri", "label": "เริ่มทำแบบสอบถาม D7 🌿", "uri": rq_url }, "style": "primary", "color": PRIMARY_ACCENT }
+                { "type": "button", "action": { "type": "uri", "label": "เริ่มทำแบบสอบถาม D7 📝", "uri": d7_url }, "style": "primary", "color": PRIMARY_ACCENT },
+                { 
+                    "type": "button", 
+                    "action": { 
+                        "type": "postback", 
+                        "label": "กดยืนยันเมื่อทำเสร็จ 🌿", 
+                        "data": json.dumps({"button_id": "confirm_d7", "text": "ยืนยันทำ D7 หลังกิจกรรม"}),
+                        "displayText": "ยืนยันทำ D7 หลังกิจกรรม"
+                    }, 
+                    "style": "secondary", 
+                    "color": PRIMARY_ACCENT 
+                }
             ], "paddingAll": "16px"
         }
     }
 
 def get_feedback_form_flex_message(feedback_url=None):
+    if not feedback_url:
+        try:
+            from config import GOOGLE_FORM_FEEDBACK_URL
+            feedback_url = GOOGLE_FORM_FEEDBACK_URL
+        except Exception:
+            feedback_url = "https://docs.google.com/forms/d/e/1FAIpQLSfisMbf0jImV0eK3i7lJMY-nsjFMmb_4iZpPz27WjZqzMZHzA/viewform?usp=dialog"
+
     buttons = []
     if feedback_url:
         buttons.append({
@@ -497,42 +528,18 @@ def get_feedback_form_flex_message(feedback_url=None):
             "style": "primary",
             "color": PRIMARY_ACCENT
         })
-    
-    buttons.extend([
-        {
-            "type": "button",
-            "action": {
-                "type": "postback",
-                "label": "คณะวิศวกรรมศาสตร์ ⚙️",
-                "data": json.dumps({"button_id": "feedback_group_engineering", "text": "[ระบบ: Feedback กลุ่ม วิศวะ]"}),
-                "displayText": "[ระบบ: Feedback กลุ่ม วิศวะ]"
-            },
-            "style": "secondary" if feedback_url else "primary",
-            "color": PRIMARY_ACCENT
+
+    buttons.append({
+        "type": "button",
+        "action": {
+            "type": "postback",
+            "label": "กดยืนยันเมื่อทำเสร็จ 🌿",
+            "data": json.dumps({"button_id": "confirm_feedback", "text": "ยืนยันทำแบบประเมินความพึงพอใจ"}),
+            "displayText": "ยืนยันทำแบบประเมินความพึงพอใจ"
         },
-        {
-            "type": "button",
-            "action": {
-                "type": "postback",
-                "label": "คณะนิเทศศาสตร์ 📣",
-                "data": json.dumps({"button_id": "feedback_group_communication", "text": "[ระบบ: Feedback กลุ่ม นิเทศ]"}),
-                "displayText": "[ระบบ: Feedback กลุ่ม นิเทศ]"
-            },
-            "style": "secondary" if feedback_url else "primary",
-            "color": PRIMARY_ACCENT
-        },
-        {
-            "type": "button",
-            "action": {
-                "type": "postback",
-                "label": "บุคลากร / อาจารย์ 🧑‍🏫",
-                "data": json.dumps({"button_id": "feedback_group_staff", "text": "[ระบบ: Feedback กลุ่ม บุคลากร]"}),
-                "displayText": "[ระบบ: Feedback กลุ่ม บุคลากร]"
-            },
-            "style": "secondary" if feedback_url else "primary",
-            "color": PRIMARY_ACCENT
-        }
-    ])
+        "style": "secondary",
+        "color": PRIMARY_ACCENT
+    })
 
     return {
         "type": "bubble",
@@ -608,9 +615,81 @@ def get_registration_flex_message(reg_url):
                     },
                     "style": "primary",
                     "color": "#0d9488"
+                },
+                {
+                    "type": "button",
+                    "action": {
+                        "type": "postback",
+                        "label": "ลงทะเบียนเสร็จแล้ว / ยืนยัน ✨",
+                        "data": json.dumps({"button_id": "confirm_registration", "text": "ลงทะเบียนเสร็จแล้ว / ยืนยัน ✨"}),
+                        "displayText": "ลงทะเบียนเสร็จแล้ว / ยืนยัน ✨"
+                    },
+                    "style": "secondary",
+                    "color": "#e2e8f0"
                 }
             ],
             "paddingAll": "16px"
         }
     }
 
+def get_registration_success_flex_message(name=None):
+    display_name = name or "ผู้ใช้งาน"
+    return {
+        "type": "bubble",
+        "size": "mega",
+        "header": {
+            "type": "box",
+            "layout": "vertical",
+            "contents": [
+                {
+                    "type": "text",
+                    "text": "🎉 ลงทะเบียนสำเร็จเรียบร้อย!",
+                    "weight": "bold",
+                    "color": "#166534",
+                    "size": "lg"
+                }
+            ],
+            "backgroundColor": "#f0fdf4",
+            "paddingAll": "16px"
+        },
+        "body": {
+            "type": "box",
+            "layout": "vertical",
+            "contents": [
+                {
+                    "type": "text",
+                    "text": f"ยินดีต้อนรับคุณ {display_name} เข้าสู่ปุยใจนะคะ 🌿",
+                    "weight": "bold",
+                    "size": "md",
+                    "color": PRIMARY_TEXT,
+                    "wrap": True
+                },
+                {
+                    "type": "text",
+                    "text": "ปุยใจได้รับข้อมูลเรียบร้อยแล้ว ตอนนี้คุณสามารถเริ่มพูดคุย แบ่งปันความรู้สึก หรือทำกิจกรรมร่วมกับปุยใจได้เลยค่ะ 💛",
+                    "size": "sm",
+                    "color": SECONDARY_TEXT,
+                    "wrap": True,
+                    "margin": "md"
+                }
+            ],
+            "paddingAll": "20px"
+        },
+        "footer": {
+            "type": "box",
+            "layout": "vertical",
+            "contents": [
+                {
+                    "type": "button",
+                    "action": {
+                        "type": "message",
+                        "label": "เริ่มคุยกับปุยใจ ✨",
+                        "text": "พร้อมเริ่ม"
+                    },
+                    "style": "primary",
+                    "color": "#166534"
+                }
+            ],
+            "paddingAll": "16px"
+        }
+    }

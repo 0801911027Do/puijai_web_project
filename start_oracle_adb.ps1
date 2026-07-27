@@ -1,8 +1,8 @@
 # PowerShell Script to Start Oracle Autonomous Database Free Container
 Param(
     [string]$Runtime = "auto",  # 'docker', 'podman', or 'auto'
-    [string]$AdminPassword = "PuijaiAdmin2026!",
-    [string]$WalletPassword = "PuijaiWallet2026!"
+    [SecureString]$AdminPassword = "PuijaiAdmin2026!",
+    [SecureString]$WalletPassword = "PuijaiWallet2026!"
 )
 
 Write-Host "🚀 Preparing to start Oracle Autonomous Database Free Container..." -ForegroundColor Green

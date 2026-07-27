@@ -604,11 +604,11 @@ def get_practice_offer_flex(practice_code, bot_reply=None):
                     "type": "text",
                     "text": "🌿 ชวนดูแลใจสั้นๆ",
                     "weight": "bold",
-                    "color": "#0d9488",
+                    "color": "#0284c7",
                     "size": "lg"
                 }
             ],
-            "backgroundColor": "#f0fdfa",
+            "backgroundColor": "#f0f9ff",
             "paddingAll": "16px"
         },
         "body": {
@@ -631,15 +631,15 @@ def get_practice_offer_flex(practice_code, bot_reply=None):
                         "displayText": "พร้อมทำแบบฝึกหัด"
                     },
                     "style": "primary",
-                    "color": "#0d9488"
+                    "color": "#0284c7"
                 },
                 {
                     "type": "button",
                     "action": {
                         "type": "postback",
-                        "label": "ยังไม่อยากทำ 🍃",
-                        "data": json.dumps({"button_id": f"skip_practice_{practice_code}", "text": "ยังไม่อยากทำ"}),
-                        "displayText": "ยังไม่อยากทำ"
+                        "label": "ยังไม่อยาก... 🍃",
+                        "data": json.dumps({"button_id": f"skip_practice_{practice_code}", "text": "ไว้ก่อน"}),
+                        "displayText": "ไว้ก่อน"
                     },
                     "style": "secondary",
                     "color": "#64748b"

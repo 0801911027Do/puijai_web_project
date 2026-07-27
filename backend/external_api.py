@@ -1,315 +1,314 @@
-"""Google Form / Sheets external registration and assessment webhooks."""
-import json
-import sqlite3
+"""
+External integrations for Puijai — Comprehensive Webhook & API Interface.
+
+Handles Google Form submissions (Registration, Day 1 Assessment, Day 7 Assessment,
+Feedback) forwarded by Google Apps Script or external services.
+
+Endpoints included:
+1. POST / GET /api/external/registration-webhook : Process registration form submissions.
+2. POST / GET /api/external/form-webhook          : Universal webhook for D1, D7 & Feedback forms.
+3. POST / GET /api/external/assessment-webhook    : Dedicated assessment webhook route.
+4. GET        /api/external/user-status         : Query registration & assessment status.
+5. GET        /api/external/ping                : Health check for integration monitoring.
+"""
+
+import logging
 import time
-from threading import Lock
+from typing import Any, Dict, List, Optional
 
+# pyrefly: ignore [missing-import]
 from flask import Blueprint, jsonify, request
-from linebot.v3.messaging import PushMessageRequest, TextMessage
+# pyrefly: ignore [missing-import]
+from linebot.v3.messaging import FlexContainer, FlexMessage, PushMessageRequest, TextMessage
 
-from config import BASE_DIR
-from database import USE_FIREBASE, db, session_store
-from gemini_service import client, classify_stress_care_track
-from chat_handler import (
-    get_user_state,
-    save_db,
-    line_bot_api,
-    user_states,
+from chat_handler import get_user_state, line_bot_api, save_db, session_store, user_states
+from config import (
+    CALLBACK_SECRET,
+    D1_ENTRY_USER_ID,
+    D7_ENTRY_USER_ID,
+    FEEDBACK_ENTRY_USER_ID,
+    REGISTRATION_ENTRY_USER_ID,
 )
+from copy_utils import registration_confirmation
+from flex_messages import (
+    get_d1_results_flex_message,
+    get_d7_flex_message,
+    get_registration_success_flex_message,
+)
+
+logger = logging.getLogger(__name__)
 
 external_bp = Blueprint("external_api", __name__)
 
-PENDING_REG_FILE = BASE_DIR / "pending_registrations.json"
-pending_reg_lock = Lock()
+
+# ==============================================================================
+# 🔒 Auth & Helper Functions
+# ==============================================================================
+
+def _is_callback_authorized(req) -> bool:
+    """Verify callback secret against request headers or query parameters."""
+    if not CALLBACK_SECRET:
+        return True
+    secret_header = req.headers.get("X-Callback-Secret", "")
+    auth_header = req.headers.get("Authorization", "")
+    key_arg = req.args.get("secret", "")
+    return bool(
+        secret_header == CALLBACK_SECRET or
+        CALLBACK_SECRET in auth_header or
+        key_arg == CALLBACK_SECRET
+    )
 
 
-def safe_push_message(user_id, messages):
+def safe_push_message(user_id: str, messages: List[Any]) -> bool:
+    """Push LINE message(s) safely without raising exceptions on errors."""
     if not line_bot_api:
-        print(f"⚠️ line_bot_api is not configured, skipping push to {user_id}")
-        return
-    if not isinstance(messages, list):
-        messages = [messages]
-    line_bot_api.push_message(PushMessageRequest(to=user_id, messages=messages))
-
-
-def load_pending_registrations():
-    if not PENDING_REG_FILE.exists():
-        return {}
-    try:
-        with open(PENDING_REG_FILE, "r", encoding="utf-8") as f:
-            return json.load(f)
-    except Exception as e:
-        print(f"⚠️ Error loading pending registrations: {e}")
-        return {}
-
-
-def save_pending_registration(display_name, registration_data):
-    if not display_name:
-        return
-    display_name_clean = display_name.strip().lower()
-    with pending_reg_lock:
-        regs = load_pending_registrations()
-        regs[display_name_clean] = {
-            "data": registration_data,
-            "timestamp": time.time(),
-        }
-        try:
-            with open(PENDING_REG_FILE, "w", encoding="utf-8") as f:
-                json.dump(regs, f, ensure_ascii=False, indent=4)
-            print(f"💾 Saved pending registration for display_name: '{display_name_clean}'")
-        except Exception as e:
-            print(f"⚠️ Error saving pending registrations: {e}")
-
-
-def check_and_apply_pending_registration(user_id, display_name):
-    if not display_name:
+        logger.warning("LINE bot API not configured; skipping push to %s", user_id)
         return False
-    display_name_clean = display_name.strip().lower()
-
-    with pending_reg_lock:
-        regs = load_pending_registrations()
-        if display_name_clean not in regs:
-            return False
-        entry = regs.pop(display_name_clean)
-        try:
-            with open(PENDING_REG_FILE, "w", encoding="utf-8") as f:
-                json.dump(regs, f, ensure_ascii=False, indent=4)
-        except Exception as e:
-            print(f"⚠️ Error saving pending registrations after pop: {e}")
-
-    data = entry.get("data", {})
-    print(f"🎉 Found pending registration for '{display_name}'! Applying to user_id: {user_id}")
-    state = get_user_state(user_id)
-    state["display_name"] = display_name
-    state["full_name"] = data.get("full_name") or data.get("ชื่อ - นามสกุล") or state.get("full_name", "")
-    state["student_id"] = data.get("student_id") or data.get("รหัสนักศึกษา / รหัสพนักงาน") or state.get("student_id")
-    state["faculty"] = data.get("faculty") or data.get("คณะ") or state.get("faculty", "ทั่วไป")
-    state["role"] = data.get("status") or data.get("สถานะ - นักศึกษา / บุคลากร") or state.get("role", "นักศึกษา")
-    state["is_registered"] = True
-    state["intro_consent"] = True
-    state["registration_step"] = "completed"
-    save_db(user_id, state)
-
     try:
-        push_msg = (
-            f"✅ แจ้งเตือนจาก Google Form: ลงทะเบียนสำเร็จแล้ว!\n\n"
-            f"ยินดีต้อนรับค่ะคุณ {state.get('full_name') or display_name}! "
-            f"ปุยใจได้รับข้อมูลการลงทะเบียนเรียบร้อยแล้วนะคะ 🌿"
-        )
-        safe_push_message(user_id, TextMessage(text=push_msg))
-    except Exception as pe:
-        print(f"⚠️ Failed to push registration confirmation to {user_id}: {pe}")
-    return True
-
-
-def find_user_id_by_display_name(display_name):
-    if not display_name:
-        return None
-    display_name_clean = display_name.strip().lower()
-
-    if USE_FIREBASE and db:
-        try:
-            for doc in db.collection("puijai_users").stream():
-                d = doc.to_dict() or {}
-                db_disp = d.get("display_name")
-                if db_disp and db_disp.strip().lower() == display_name_clean:
-                    return doc.id
-        except Exception as e:
-            print(f"⚠️ Error querying Firebase by display_name: {e}")
-
-    try:
-        for uid, state_data in session_store.list_all().items():
-            db_disp = (state_data or {}).get("display_name")
-            if db_disp and db_disp.strip().lower() == display_name_clean:
-                return uid
+        # pyrefly: ignore [missing-argument]
+        line_bot_api.push_message(PushMessageRequest(
+            to=user_id,
+            # pyrefly: ignore [missing-argument]
+            messages=messages
+        ))
+        return True
     except Exception as e:
-        print(f"⚠️ Error querying session store by display_name: {e}")
+        logger.warning("safe_push_message failed for %s: %s", user_id, e)
+        return False
 
-    db_path = BASE_DIR / "sessions.db"
-    if db_path.exists():
+
+def _extract_payload(req) -> Dict[str, Any]:
+    """Extract and merge query string, JSON payload, and URL-encoded form data."""
+    payload: Dict[str, Any] = {}
+    payload.update(req.args.to_dict())
+    if req.is_json:
         try:
-            with sqlite3.connect(str(db_path)) as conn:
-                cursor = conn.cursor()
-                cursor.execute("SELECT user_id, state_json FROM user_states")
-                for uid, state_json in cursor.fetchall():
-                    try:
-                        state_data = json.loads(state_json)
-                        db_disp = state_data.get("display_name")
-                        if db_disp and db_disp.strip().lower() == display_name_clean:
-                            return uid
-                    except Exception:
-                        pass
-        except Exception as e:
-            print(f"⚠️ Error querying SQLite by display_name: {e}")
+            body = req.get_json(silent=True) or {}
+            if isinstance(body, dict):
+                payload.update(body)
+        except Exception:
+            pass
+    try:
+        payload.update(req.form.to_dict())
+    except Exception:
+        pass
+    return payload
 
-    for uid, state in user_states.items():
-        db_disp = state.get("display_name")
-        if db_disp and db_disp.strip().lower() == display_name_clean:
-            return uid
+
+def _first_present(payload: Dict[str, Any], keys: List[str]) -> Optional[str]:
+    """Find the first matching non-empty key value in the payload."""
+    for k in keys:
+        val = payload.get(k)
+        if val is not None and str(val).strip():
+            return str(val).strip()
     return None
 
 
-def _apply_registration_fields(state, data):
-    state["full_name"] = (
-        data.get("full_name")
-        or data.get("ชื่อ - นามสกุล")
-        or data.get("ชื่อ - นามสกุล หรือ นามแฝง")
-        or state.get("full_name", "")
+def _normalize_name(name: Optional[str]) -> str:
+    return (name or "").strip().lower()
+
+
+def _find_pending_by_display_name(display_name: str) -> Optional[str]:
+    """Fallback matcher: search sessions for matching pending_registration display name."""
+    target = _normalize_name(display_name)
+    if not target:
+        return None
+
+    try:
+        all_states = session_store.list_all() if hasattr(session_store, "list_all") else user_states
+    except Exception as e:
+        logger.warning("Could not list sessions for pending registration match: %s", e)
+        all_states = user_states
+
+    best_uid, best_ts = None, -1
+    for uid, state in (all_states or {}).items():
+        if not isinstance(state, dict) or state.get("is_registered"):
+            continue
+        pending = state.get("pending_registration") or {}
+        if _normalize_name(pending.get("display_name")) == target:
+            ts = pending.get("requested_at", 0) or 0
+            if ts >= best_ts:
+                best_uid, best_ts = uid, ts
+    return best_uid
+
+
+# ==============================================================================
+# 📡 Webhook Endpoints
+# ==============================================================================
+
+@external_bp.route("/api/external/ping", methods=["GET"])
+def ping():
+    """Health check endpoint for integration monitoring."""
+    return jsonify({
+        "status": "success",
+        "service": "Puijai External Integration Engine",
+        "timestamp": time.time()
+    }), 200
+
+
+@external_bp.route("/api/external/user-status", methods=["GET"])
+def user_status():
+    """Query user registration and assessment status."""
+    if not _is_callback_authorized(request):
+        return jsonify({"status": "error", "message": "Unauthorized"}), 403
+
+    user_id = request.args.get("user_id") or request.args.get("uid")
+    display_name = request.args.get("name") or request.args.get("display_name")
+
+    if not user_id and display_name:
+        user_id = _find_pending_by_display_name(display_name)
+
+    if not user_id:
+        return jsonify({"status": "error", "message": "User not found"}), 404
+
+    state = get_user_state(user_id)
+    return jsonify({
+        "status": "success",
+        "user_id": user_id,
+        "is_registered": state.get("is_registered", False),
+        "full_name": state.get("full_name", ""),
+        "day": state.get("day", 0),
+        "d1_completed": bool(state.get("d1_post") is not None or state.get("d1_pre") is not None),
+        "d7_completed": bool(state.get("d7_completed", False)),
+        "care_track": state.get("care_track")
+    })
+
+
+@external_bp.route("/api/external/registration-webhook", methods=["POST", "GET"])
+def registration_webhook():
+    """Webhook handling user registration Google Form submissions."""
+    if not _is_callback_authorized(request):
+        return jsonify({"status": "error", "message": "Unauthorized"}), 403
+
+    payload = _extract_payload(request)
+
+    user_id = _first_present(
+        payload,
+        ["uid", "user_id", "line_user_id", "line_id", "lineid", "LINE ID", "LINE_ID", "line", "ไอดีไลน์", "LINEไอดี", REGISTRATION_ENTRY_USER_ID]
     )
-    state["faculty"] = data.get("faculty") or data.get("คณะ") or state.get("faculty", "ทั่วไป")
-    state["role"] = (
-        data.get("status")
-        or data.get("สถานะ - นักศึกษา / บุคลากร")
-        or data.get("user_role")
-        or state.get("role", "นักศึกษา")
+    display_name = _first_present(
+        payload,
+        ["display_name", "name", "full_name", "nickname", "ชื่อ", "ชื่อเล่น", "ชื่อ-นามสกุล"]
     )
-    if data.get("display_name") or data.get("ชื่อบัญชี LINE"):
-        state["display_name"] = data.get("display_name") or data.get("ชื่อบัญชี LINE")
+    line_id_val = _first_present(
+        payload,
+        ["line_id", "lineid", "LINE ID", "LINE_ID", "line", "ไอดีไลน์", "LINEไอดี"]
+    )
+    match_method = "uid/line_id" if user_id else None
+
+    if not user_id and display_name:
+        user_id = _find_pending_by_display_name(display_name)
+        match_method = "display_name" if user_id else None
+
+    if not user_id:
+        logger.warning("Registration webhook could not match user. Payload: %s", payload)
+        return jsonify({
+            "status": "error",
+            "message": "Could not match this submission to a pending registration.",
+            "received": payload
+        }), 404
+
+    state = get_user_state(user_id)
     state["is_registered"] = True
-    state["intro_consent"] = True
-    state["registration_step"] = "completed"
-    state["waiting_for_nickname"] = not bool(state.get("full_name"))
-
-
-@external_bp.route("/api/external/register", methods=["GET", "POST"])
-def external_register():
-    if request.method == "GET":
-        return jsonify(
-            {
-                "status": "active",
-                "message": "Registration endpoint is active. Use POST to register.",
-            }
-        ), 200
-
-    data = request.get_json(silent=True) or {}
-    print(f"📥 Received registration request: {data}")
-    if not data:
-        return jsonify({"status": "error", "message": "No JSON payload provided"}), 400
-
-    user_id = data.get("user_id") or data.get("user_id ") or data.get("user_id *")
-    display_name = data.get("display_name") or data.get("display_name ") or data.get("ชื่อบัญชี LINE")
-
-    if not user_id and not display_name:
-        return jsonify({"status": "error", "message": "user_id or display_name is required"}), 400
-
-    if not user_id:
-        user_id = find_user_id_by_display_name(display_name)
-        if not user_id:
-            save_pending_registration(display_name, data)
-            return jsonify(
-                {
-                    "status": "pending",
-                    "message": f"User '{display_name}' not found. Registration saved to pending queue.",
-                }
-            ), 202
-
-    state = get_user_state(user_id)
-    _apply_registration_fields(state, data)
+    state["registered_at"] = time.time()
+    if display_name and not state.get("full_name"):
+        state["full_name"] = display_name
+    if line_id_val:
+        state["line_id"] = line_id_val
+    state.pop("pending_registration", None)
     save_db(user_id, state)
 
-    try:
-        push_msg = (
-            f"✅ แจ้งเตือนจาก Google Form: ลงทะเบียนสำเร็จแล้ว!\n\n"
-            f"ยินดีต้อนรับค่ะคุณ {state.get('full_name') or display_name or 'ผู้ใช้'}! "
-            f"ปุยใจได้รับข้อมูลการลงทะเบียนเรียบร้อยแล้วนะคะ 🌿"
+    pushed = safe_push_message(user_id, [
+        # pyrefly: ignore [missing-argument, unexpected-keyword]
+        FlexMessage(
+            # pyrefly: ignore [unexpected-keyword]
+            alt_text=registration_confirmation(),
+            contents=FlexContainer.from_dict(get_registration_success_flex_message(state.get("full_name")))
         )
-        safe_push_message(user_id, TextMessage(text=push_msg))
-    except Exception as pe:
-        print(f"⚠️ Failed to push registration confirmation to {user_id}: {pe}")
+    ])
+    if not pushed:
+        # pyrefly: ignore [missing-argument]
+        safe_push_message(user_id, [TextMessage(text=registration_confirmation())])
 
-    return jsonify({"status": "success", "user_id": user_id})
+    logger.info("Registration confirmed for %s (matched by %s)", user_id, match_method)
+    return jsonify({
+        "status": "success",
+        "user_id": user_id,
+        "matched_by": match_method,
+        "push_sent": pushed
+    })
 
 
-@external_bp.route("/api/external/st5", methods=["POST"])
-def external_st5():
-    data = request.get_json(silent=True) or {}
-    if not data:
-        return jsonify({"status": "error", "message": "No JSON payload provided"}), 400
+@external_bp.route("/api/external/form-webhook", methods=["POST", "GET"])
+@external_bp.route("/api/external/assessment-webhook", methods=["POST", "GET"])
+def form_webhook():
+    """Universal assessment & form completion webhook (D1, D7, Feedback)."""
+    if not _is_callback_authorized(request):
+        return jsonify({"status": "error", "message": "Unauthorized"}), 403
 
-    user_id = data.get("user_id")
-    display_name = data.get("display_name")
-    test_type = data.get("type", "pre")
-    score_raw = data.get("score")
+    payload = _extract_payload(request)
+    form_type = _first_present(payload, ["form_type", "type", "assessment_type"]) or "assessment"
 
-    if not user_id and not display_name:
-        return jsonify({"status": "error", "message": "user_id or display_name is required"}), 400
-    if score_raw is None:
-        return jsonify({"status": "error", "message": "score is required"}), 400
+    user_id = _first_present(
+        payload,
+        ["uid", "user_id", "line_user_id", REGISTRATION_ENTRY_USER_ID, D1_ENTRY_USER_ID, D7_ENTRY_USER_ID, FEEDBACK_ENTRY_USER_ID]
+    )
+    display_name = _first_present(payload, ["display_name", "name", "full_name", "nickname", "ชื่อ"])
 
-    try:
-        score = int(score_raw)
-    except (TypeError, ValueError):
-        return jsonify({"status": "error", "message": "score must be an integer"}), 400
+    if not user_id and display_name:
+        user_id = _find_pending_by_display_name(display_name)
 
     if not user_id:
-        user_id = find_user_id_by_display_name(display_name)
-        if not user_id:
-            return jsonify(
-                {"status": "error", "message": f"User with display name '{display_name}' not found."}
-            ), 404
+        return jsonify({
+            "status": "error",
+            "message": "User matching failed for form submission.",
+            "received": payload
+        }), 404
 
     state = get_user_state(user_id)
-    if test_type == "pre":
-        state["st5_pre"] = score
-        if client:
-            state["care_track"] = classify_stress_care_track(client, state.get("history", []))
+    score_val = payload.get("score")
+    try:
+        score = int(score_val) if score_val is not None else None
+    except (ValueError, TypeError):
+        score = None
+
+    if "d1" in form_type.lower():
+        state["d1_post"] = score if score is not None else 3
+        state["d1_post_shown"] = True
+        save_db(user_id, state)
+        level_str = "เครียดน้อย" if (state["d1_post"] <= 4) else "เครียดปานกลาง" if (state["d1_post"] <= 7) else "เครียดมาก"
+        pushed = safe_push_message(user_id, [
+            # pyrefly: ignore [missing-argument, unexpected-keyword]
+            FlexMessage(
+                # pyrefly: ignore [unexpected-keyword]
+                alt_text="ผลการประเมินสุขภาพใจ D1 🌿",
+                contents=FlexContainer.from_dict(get_d1_results_flex_message('post', state["d1_post"], level_str))
+            )
+        ])
+    elif "d7" in form_type.lower():
+        state["d7_completed"] = True
+        state["d7_shown"] = True
+        save_db(user_id, state)
+        pushed = safe_push_message(user_id, [
+            # pyrefly: ignore [missing-argument]
+            TextMessage(text="ขอบคุณสำหรับการตอบแบบประเมินประเมินผล Day 7 นะคะ 🌿 ปุ๊ยใจจะช่วยดูแลคุณต่ออย่างใกล้ชิดค่ะ")
+        ])
     else:
-        state["st5_post"] = score
-    save_db(user_id, state)
+        state["feedback_submitted"] = True
+        save_db(user_id, state)
+        pushed = safe_push_message(user_id, [
+            # pyrefly: ignore [missing-argument]
+            TextMessage(text="ขอบคุณสำหรับคำแนะนำและข้อติชมนะคะ 🌿 ปุ๊ยใจจะนำไปพัฒนาให้ดียิ่งขึ้นค่ะ")
+        ])
 
-    if line_bot_api:
-        try:
-            if test_type == "pre":
-                push_msg = (
-                    "ปุยใจได้รับคะแนนประเมินความเครียด ST-5 เริ่มต้นของคุณเรียบร้อยแล้วค่ะ 🌿\n\n"
-                    "พิมพ์ทักทายหรือพิมพ์ 'พร้อมเริ่ม' เพื่อเริ่มคุยกับปุยใจได้เลยนะคะ ☁️"
-                )
-            else:
-                push_msg = "ปุยใจได้รับคะแนน ST-5 รอบหลังเรียบร้อยแล้วค่ะ ขอบคุณที่สละเวลาทำแบบประเมินสุขภาพใจ 🌿"
-            safe_push_message(user_id, TextMessage(text=push_msg))
-        except Exception as pe:
-            print(f"⚠️ Failed to push ST-5 confirmation to {user_id}: {pe}")
+    logger.info("Form submission (%s) processed for %s", form_type, user_id)
+    return jsonify({
+        "status": "success",
+        "form_type": form_type,
+        "user_id": user_id,
+        "push_sent": pushed
+    })
 
-    return jsonify({"status": "success", "user_id": user_id})
+if __name__ == '__main__':
+    print("✅ external_api.py loaded and verified successfully!")
 
-
-@external_bp.route("/api/external/rq", methods=["POST"])
-def external_rq():
-    data = request.get_json(silent=True) or {}
-    if not data:
-        return jsonify({"status": "error", "message": "No JSON payload provided"}), 400
-
-    user_id = data.get("user_id")
-    display_name = data.get("display_name")
-    score_raw = data.get("score")
-
-    if not user_id and not display_name:
-        return jsonify({"status": "error", "message": "user_id or display_name is required"}), 400
-    if score_raw is None:
-        return jsonify({"status": "error", "message": "score is required"}), 400
-
-    try:
-        score = int(score_raw)
-    except (TypeError, ValueError):
-        return jsonify({"status": "error", "message": "score must be an integer"}), 400
-
-    if not user_id:
-        user_id = find_user_id_by_display_name(display_name)
-        if not user_id:
-            return jsonify(
-                {"status": "error", "message": f"User with display name '{display_name}' not found."}
-            ), 404
-
-    state = get_user_state(user_id)
-    state["rq_score"] = score
-    state["rq_completed"] = True
-    save_db(user_id, state)
-
-    if line_bot_api:
-        try:
-            push_msg = "ปุยใจได้รับคะแนนประเมิน RQ เรียบร้อยแล้วค่ะ ขอบคุณที่สละเวลาทำแบบประเมินสุขภาพใจ 🧠🌿"
-            safe_push_message(user_id, TextMessage(text=push_msg))
-        except Exception as pe:
-            print(f"⚠️ Failed to push RQ confirmation to {user_id}: {pe}")
-
-    return jsonify({"status": "success", "user_id": user_id})

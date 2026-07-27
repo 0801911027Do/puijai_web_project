@@ -1,10 +1,14 @@
 import json
 import os
+# pyrefly: ignore [missing-import]
 from linebot.v3.messaging import FlexMessage, FlexContainer
 
 trigger_keywords = ["สูดหายใจ", "หน้าอก", "ประโยค", "ในหัว", "หายใจ"]
 
 def check_trigger(bot_reply, state, user_text):
+    text_lower = (user_text or "").lower().strip()
+    if any(cmd in text_lower for cmd in ["/breathing", "/relax", "/พักใจ", "/พักประโยค", "/หายใจ", "พักจากประโยคในหัว", "ขอฝึกหายใจ", "ขอฝึกสติ", "ฝึกหายใจ"]):
+        return True
     return not state.get("tr01_shown", False) and state.get("conversation_turns", 0) >= 4
 
 def generate_message(state, user_text, score=None):
@@ -41,32 +45,25 @@ def generate_message(state, user_text, score=None):
         "footer": { 
             "type": "box", 
             "layout": "vertical", 
-            "spacing": "md", 
+            "spacing": "sm", 
             "contents": [
                 {
                     "type": "button",
-                    "action": { "type": "uri", "label": "เปิดวิดีโอนำลมหายใจและเสียงสมาธิ 🎈", "uri": liff_url },
+                    "action": { "type": "uri", "label": "🎈 เปิดวิดีโอนำลมหายใจและเสียงสมาธิ", "uri": liff_url },
                     "style": "link",
-                    "color": "#0284c7"
+                    "color": "#0284c7",
+                    "height": "sm"
                 },
-                {
-                    "type": "box",
-                    "layout": "horizontal",
-                    "spacing": "sm",
-                    "contents": [
-                        { 
-                            "type": "button", 
-                            "action": { 
-                                "type": "postback", 
-                                "label": f"✅ ทำเสร็จแล้ว{suffix}", 
-                                "data": json.dumps({"button_id": f"breathe_done_{turn}", "text": f"ทำเสร็จแล้ว{suffix} 🌿"}),
-                                "displayText": f"ทำเสร็จแล้ว{suffix} 🌿" 
-                            }, 
-                            "style": "primary", 
-                            "color": "#0284c7" 
-                        }
-                        for suffix in ("ครับ", "ค่ะ")
-                    ]
+                { 
+                    "type": "button", 
+                    "action": { 
+                        "type": "postback", 
+                        "label": "✅ ทำเสร็จแล้ว 🌿", 
+                        "data": json.dumps({"button_id": "confirm_breathing", "text": "ทำเสร็จแล้ว 🌿"}),
+                        "displayText": "ทำเสร็จแล้ว 🌿" 
+                    }, 
+                    "style": "primary", 
+                    "color": "#0284c7" 
                 }
             ], 
             "paddingAll": "16px" 

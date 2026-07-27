@@ -1,7 +1,14 @@
+import logging
 import os
 import sys
 from pathlib import Path
+from typing import Any, Dict, Optional
+from urllib.parse import quote
+
+# pyrefly: ignore [missing-import]
 from dotenv import load_dotenv
+
+logger = logging.getLogger(__name__)
 
 # Fix UnicodeEncodeError (Emoji) in Windows stdout/stderr
 if sys.stdout.encoding != 'utf-8':
@@ -11,62 +18,76 @@ if sys.stderr.encoding != 'utf-8':
     # pyrefly: ignore [missing-attribute]
     sys.stderr.reconfigure(encoding='utf-8')
 
-# Paths
+# ==============================================================================
+# Paths & Environment Setup
+# ==============================================================================
 BASE_DIR = Path(__file__).resolve().parent
 ROOT_ENV = BASE_DIR / '.env'
 BACKEND_ENV = BASE_DIR / 'backend' / '.env'
 
-# Load environment variables
 if ROOT_ENV.exists():
     load_dotenv(dotenv_path=ROOT_ENV)
-    print(f"✅ โหลด env จาก {ROOT_ENV}")
+    logger.info("Loaded environment from %s", ROOT_ENV)
 elif BACKEND_ENV.exists():
     load_dotenv(dotenv_path=BACKEND_ENV)
-    print(f"✅ โหลด env จาก {BACKEND_ENV}")
+    logger.info("Loaded environment from %s", BACKEND_ENV)
 else:
     load_dotenv()
-    print("⚠️ ไม่พบไฟล์ .env ใน root หรือ backend folder; โหลดค่าจาก environment แทน")
+    logger.warning("No .env file found in root or backend; using environment defaults.")
 
-# API Keys & Secrets
-LINE_CHANNEL_ACCESS_TOKEN = os.getenv('LINE_CHANNEL_ACCESS_TOKEN')
-LINE_CHANNEL_SECRET = os.getenv('LINE_CHANNEL_SECRET')
-WEBHOOK_URL = os.getenv('WEBHOOK_URL', 'https://interactive-urgingly-delana.ngrok-free.dev/webhook')
-BASE_URL = os.getenv('BASE_URL', 'https://interactive-urgingly-delana.ngrok-free.dev')
+# ==============================================================================
+# API Keys & Integration Settings
+# ==============================================================================
+LINE_CHANNEL_ACCESS_TOKEN: Optional[str] = os.getenv('LINE_CHANNEL_ACCESS_TOKEN')
+LINE_CHANNEL_SECRET: Optional[str] = os.getenv('LINE_CHANNEL_SECRET')
+WEBHOOK_URL: str = os.getenv('WEBHOOK_URL', 'https://interactive-urgingly-delana.ngrok-free.dev/webhook')
+BASE_URL: str = os.getenv('BASE_URL', 'https://interactive-urgingly-delana.ngrok-free.dev')
 
-GEMINI_API_KEY = os.getenv('GEMINI_API_KEY')
-GEMINI_MODEL = os.getenv('GEMINI_MODEL', 'gemini-2.0-flash')
-FIRESTORE_ENABLED = os.getenv('FIRESTORE_ENABLED', 'true').lower() == 'true'
-FIRESTORE_DATABASE_ID = os.getenv('FIRESTORE_DATABASE_ID', 'default')
-
+GEMINI_API_KEY: Optional[str] = os.getenv('GEMINI_API_KEY')
+GEMINI_MODEL: str = os.getenv('GEMINI_MODEL', 'gemini-2.0-flash')
+FIRESTORE_ENABLED: bool = os.getenv('FIRESTORE_ENABLED', 'true').lower() == 'true'
+FIRESTORE_DATABASE_ID: str = os.getenv('FIRESTORE_DATABASE_ID', 'default')
 
 # Security Keys for Callback Verification and Admin Console Access
-ADMIN_API_KEY = os.getenv('ADMIN_API_KEY', 'puijai_admin_secret_key_2026')
-CALLBACK_SECRET = os.getenv('CALLBACK_SECRET', 'puijai_callback_secret_token')
+ADMIN_API_KEY: str = os.getenv('ADMIN_API_KEY', 'puijai_admin_secret_key_2026')
+CALLBACK_SECRET: str = os.getenv('CALLBACK_SECRET', 'puijai_callback_secret_token')
 
-from urllib.parse import quote
+# ==============================================================================
+# Google Form Configuration
+# ==============================================================================
+GOOGLE_FORM_REGISTRATION_URL: str = os.getenv(
+    'GOOGLE_FORM_REGISTRATION_URL',
+    'https://docs.google.com/forms/d/e/1FAIpQLSf2PLlgDGOkaPVeintASUIPYsH9_l5kzpn_V5sUM2rW5TUiwA/viewform'
+)
+GOOGLE_FORM_D1_URL: str = os.getenv(
+    'GOOGLE_FORM_D1_URL',
+    'https://docs.google.com/forms/d/e/1FAIpQLSdWRkj30Y5LvZBa5LG3ojsUaziHg0YKsMA3rmzXRuCZXwydSA/viewform?usp=dialog'
+)
+GOOGLE_FORM_D7_URL: str = os.getenv(
+    'GOOGLE_FORM_D7_URL',
+    'https://docs.google.com/forms/d/e/1FAIpQLSchTcCBae1-R3e8SOFbM2zBSDNcgVncnQfEFv_VyA2vy1_5wA/viewform?usp=dialog'
+)
+GOOGLE_FORM_FEEDBACK_URL: str = os.getenv(
+    'GOOGLE_FORM_FEEDBACK_URL',
+    'https://docs.google.com/forms/d/e/1FAIpQLSfisMbf0jImV0eK3i7lJMY-nsjFMmb_4iZpPz27WjZqzMZHzA/viewform?usp=dialog'
+)
 
-# Google Form variables
-GOOGLE_FORM_REGISTRATION_URL = os.getenv('GOOGLE_FORM_REGISTRATION_URL', 'https://docs.google.com/forms/d/e/YOUR_FORM_ID/viewform')
-GOOGLE_FORM_ST5_URL = os.getenv('GOOGLE_FORM_ST5_URL', 'https://docs.google.com/forms/d/e/1FAIpQLSdWRkj30Y5LvZBa5LG3ojsUaziHg0YKsMA3rmzXRuCZXwydSA/viewform?usp=dialog')
-GOOGLE_FORM_RQ_URL = os.getenv('GOOGLE_FORM_RQ_URL', 'https://docs.google.com/forms/d/e/1FAIpQLSchTcCBae1-R3e8SOFbM2zBSDNcgVncnQfEFv_VyA2vy1_5wA/viewform?usp=dialog')
-GOOGLE_FORM_FEEDBACK_URL = os.getenv('GOOGLE_FORM_FEEDBACK_URL', 'https://docs.google.com/forms/d/e/1FAIpQLSfisMbf0jImV0eK3i7lJMY-nsjFMmb_4iZpPz27WjZqzMZHzA/viewform?usp=dialog')
+REGISTRATION_ENTRY_USER_ID: str = os.getenv('REGISTRATION_ENTRY_USER_ID', 'entry.987654321')
+REGISTRATION_ENTRY_DISPLAY_NAME: str = os.getenv('REGISTRATION_ENTRY_DISPLAY_NAME', 'entry.161735261')
 
-REGISTRATION_ENTRY_USER_ID = os.getenv('REGISTRATION_ENTRY_USER_ID', 'entry.987654321')
-REGISTRATION_ENTRY_DISPLAY_NAME = os.getenv('REGISTRATION_ENTRY_DISPLAY_NAME', 'entry.161735261')
+D1_ENTRY_USER_ID: str = os.getenv('D1_ENTRY_USER_ID', 'entry.333333333')
+D1_ENTRY_DISPLAY_NAME: str = os.getenv('D1_ENTRY_DISPLAY_NAME', 'entry.444444444')
 
-ST5_ENTRY_USER_ID = os.getenv('ST5_ENTRY_USER_ID', 'entry.333333333')
-ST5_ENTRY_DISPLAY_NAME = os.getenv('ST5_ENTRY_DISPLAY_NAME', 'entry.444444444')
+D7_ENTRY_USER_ID: str = os.getenv('D7_ENTRY_USER_ID', 'entry.555555555')
+D7_ENTRY_DISPLAY_NAME: str = os.getenv('D7_ENTRY_DISPLAY_NAME', 'entry.666666666')
 
-RQ_ENTRY_USER_ID = os.getenv('RQ_ENTRY_USER_ID', 'entry.555555555')
-RQ_ENTRY_DISPLAY_NAME = os.getenv('RQ_ENTRY_DISPLAY_NAME', 'entry.666666666')
+FEEDBACK_ENTRY_USER_ID: str = os.getenv('FEEDBACK_ENTRY_USER_ID', 'entry.777777777')
+FEEDBACK_ENTRY_DISPLAY_NAME: str = os.getenv('FEEDBACK_ENTRY_DISPLAY_NAME', 'entry.888888888')
 
-FEEDBACK_ENTRY_USER_ID = os.getenv('FEEDBACK_ENTRY_USER_ID', 'entry.777777777')
-FEEDBACK_ENTRY_DISPLAY_NAME = os.getenv('FEEDBACK_ENTRY_DISPLAY_NAME', 'entry.888888888')
+P_MOS_PHONE: str = os.getenv('P_MOS_PHONE', '0812345678')
 
-P_MOS_PHONE = os.getenv('P_MOS_PHONE', '0812345678')
-
-def format_google_form_url(base_url, params):
-    # Remove existing query params from base_url to reconstruct with custom ones cleanly
+def format_google_form_url(base_url: str, params: Dict[str, Any]) -> str:
+    """Format Google Form prefilled URL by attaching specified parameters cleanly."""
     if '?' in base_url:
         base_url = base_url.split('?')[0]
     query_parts = ["usp=pp_url"]
@@ -74,28 +95,32 @@ def format_google_form_url(base_url, params):
         query_parts.append(f"{k}={quote(str(v))}")
     return f"{base_url}?{'&'.join(query_parts)}"
 
-def get_registration_url(user_id, display_name):
+def get_registration_url(user_id: str, display_name: Optional[str]) -> str:
+    """Generate prefilled Google Form URL for user registration."""
     params = {
         REGISTRATION_ENTRY_USER_ID: user_id,
         REGISTRATION_ENTRY_DISPLAY_NAME: display_name or ""
     }
     return format_google_form_url(GOOGLE_FORM_REGISTRATION_URL, params)
 
-def get_st5_url(user_id, display_name):
+def get_d1_url(user_id: str, display_name: Optional[str]) -> str:
+    """Generate prefilled Google Form URL for Day-1 assessment."""
     params = {
-        ST5_ENTRY_USER_ID: user_id,
-        ST5_ENTRY_DISPLAY_NAME: display_name or ""
+        D1_ENTRY_USER_ID: user_id,
+        D1_ENTRY_DISPLAY_NAME: display_name or ""
     }
-    return format_google_form_url(GOOGLE_FORM_ST5_URL, params)
+    return format_google_form_url(GOOGLE_FORM_D1_URL, params)
 
-def get_rq_url(user_id, display_name):
+def get_d7_url(user_id: str, display_name: Optional[str]) -> str:
+    """Generate prefilled Google Form URL for Day-7 assessment."""
     params = {
-        RQ_ENTRY_USER_ID: user_id,
-        RQ_ENTRY_DISPLAY_NAME: display_name or ""
+        D7_ENTRY_USER_ID: user_id,
+        D7_ENTRY_DISPLAY_NAME: display_name or ""
     }
-    return format_google_form_url(GOOGLE_FORM_RQ_URL, params)
+    return format_google_form_url(GOOGLE_FORM_D7_URL, params)
 
-def get_feedback_url(user_id, display_name):
+def get_feedback_url(user_id: str, display_name: Optional[str]) -> str:
+    """Generate prefilled Google Form URL for general feedback."""
     params = {
         FEEDBACK_ENTRY_USER_ID: user_id,
         FEEDBACK_ENTRY_DISPLAY_NAME: display_name or ""
@@ -126,13 +151,13 @@ DEFAULT_STATE = {
     "waiting_for_score": False,
     "daily_progress": {"completed_activities": [], "feedback": []},
     "processed_buttons": [],
-    "st5_pre": None,
-    "st5_post": None,
-    "st5_temp": None,
-    "st5_pre_shown": False,
-    "st5_post_shown": False,
-    "rq_shown": False,
-    "rq_completed": False,
+    "d1_pre": None,
+    "d1_post": None,
+    "d1_temp": None,
+    "d1_pre_shown": False,
+    "d1_post_shown": False,
+    "d7_shown": False,
+    "d7_completed": False,
     "history": [],
     "care_track": None,
     "stress_category": None,
@@ -150,7 +175,7 @@ DEFAULT_STATE = {
 }
 
 # Chatbot Core Constants
-ST5_QUESTIONS = {
+D1_QUESTIONS = {
     1: "1. มีปัญหาการนอน นอนไม่หลับหรือนอนมาก",
     2: "2. มีสมาธิน้อยลง",
     3: "3. หงุดหงิด / กระวนกระวาย / ว้าวุ่นใจ",

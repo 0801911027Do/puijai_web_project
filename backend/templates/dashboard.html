@@ -63,7 +63,15 @@
             </button>
           </div>
 
-          <div class="flex items-center space-x-4">
+          <div class="flex items-center space-x-3">
+            <button
+              onclick="toggleShortcutsModal()"
+              class="inline-flex items-center space-x-1.5 bg-slate-800/80 hover:bg-slate-700 border border-slate-700 text-xs font-semibold px-3 py-1.5 rounded-lg text-slate-300 hover:text-white transition duration-200"
+              title="เปิดคู่มือคีย์ลัด (Alt + K)"
+            >
+              <span>⌨️ คีย์ลัด</span>
+              <kbd class="rounded bg-slate-900 px-1 py-0.5 text-[9px] text-slate-400 font-mono">Alt+K</kbd>
+            </button>
             <span
               class="inline-flex items-center rounded-full bg-emerald-500/10 px-3 py-1 text-xs font-medium text-emerald-400 ring-1 ring-inset ring-emerald-500/20"
             >
@@ -178,12 +186,24 @@
               </p>
             </div>
 
-            <div class="space-y-4">
+            <div class="space-y-3">
               <button
                 onclick="sendReminder('morning', this)"
                 class="w-full inline-flex justify-center items-center rounded-lg bg-teal-600 px-4 py-3 text-sm font-semibold text-white shadow-lg hover:bg-teal-500 hover:shadow-teal-500/20 transition-all duration-200"
               >
                 ☀️ ส่งเช็คอินทักทายตอนเช้า (Morning Push)
+              </button>
+              <button
+                onclick="sendReminder('mindful', this)"
+                class="w-full inline-flex justify-center items-center space-x-2 rounded-lg bg-gradient-to-r from-pink-600 to-rose-600 px-4 py-3 text-sm font-semibold text-white shadow-lg hover:from-pink-500 hover:to-rose-500 hover:shadow-pink-500/20 transition-all duration-200"
+              >
+                <span>✨ ส่งกิจกรรมพักใจ (Mindful Activity Push)</span>
+              </button>
+              <button
+                onclick="sendReminder('short_care', this)"
+                class="w-full inline-flex justify-center items-center space-x-2 rounded-lg bg-gradient-to-r from-sky-600 to-cyan-600 px-4 py-3 text-sm font-semibold text-white shadow-lg hover:from-sky-500 hover:to-cyan-500 hover:shadow-sky-500/20 transition-all duration-200"
+              >
+                <span>🌿 ส่งกิจกรรมชวนดูแลใจสั้นๆ (Short Self-Care Push)</span>
               </button>
               <button
                 onclick="sendReminder('night', this)"
@@ -280,8 +300,81 @@
             </div>
           </div>
 
-          <!-- Send Message Bar -->
-          <div class="p-4 border-t border-slate-800 bg-slate-900/30">
+          <!-- Send Message Bar & Quick Actions Toolbar -->
+          <div class="p-4 border-t border-slate-800 bg-slate-900/40 space-y-3">
+            <!-- Quick Actions Toolbar -->
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex flex-wrap items-center gap-2" id="quick-replies-container">
+                <button
+                  type="button"
+                  id="btn-send-mindful"
+                  onclick="sendMindfulCard()"
+                  disabled
+                  class="inline-flex items-center space-x-1.5 rounded-lg bg-gradient-to-r from-pink-600 to-rose-600 px-3 py-1.5 text-xs font-semibold text-white shadow-md hover:from-pink-500 hover:to-rose-500 disabled:opacity-40 disabled:cursor-not-allowed transition duration-200"
+                  title="ส่งการ์ดกิจกรรมพักใจ (Alt + A)"
+                >
+                  <span>✨ ส่งการ์ดกิจกรรมพักใจ</span>
+                  <kbd class="rounded bg-pink-950/80 px-1 py-0.5 text-[9px] text-pink-200 border border-pink-400/30 font-mono">Alt+A</kbd>
+                </button>
+                <button
+                  type="button"
+                  id="btn-send-shortcare"
+                  onclick="sendShortCareCard()"
+                  disabled
+                  class="inline-flex items-center space-x-1.5 rounded-lg bg-gradient-to-r from-sky-600 to-cyan-600 px-3 py-1.5 text-xs font-semibold text-white shadow-md hover:from-sky-500 hover:to-cyan-500 disabled:opacity-40 disabled:cursor-not-allowed transition duration-200"
+                  title="ส่งการ์ดกิจกรรมชวนดูแลใจสั้นๆ (Alt + S)"
+                >
+                  <span>🌿 ชวนดูแลใจสั้นๆ</span>
+                  <kbd class="rounded bg-sky-950/80 px-1 py-0.5 text-[9px] text-sky-200 border border-sky-400/30 font-mono">Alt+S</kbd>
+                </button>
+                <div class="h-4 w-px bg-slate-800 hidden sm:block"></div>
+                <button
+                  type="button"
+                  onclick="insertQuickText('ปุยใจอยากบอกว่าคุณเก่งมากแล้วนะคะที่ผ่านวันนี้มาได้ 🌿')"
+                  class="inline-flex items-center space-x-1 rounded-md bg-slate-800/80 hover:bg-slate-700 border border-slate-700/80 px-2.5 py-1 text-xs text-slate-300 transition duration-150"
+                  title="Alt + 1"
+                >
+                  <span>🌿 ให้กำลังใจ</span>
+                  <kbd class="text-[9px] text-slate-400 font-mono">Alt+1</kbd>
+                </button>
+                <button
+                  type="button"
+                  onclick="insertQuickText('ลองหายใจเข้าลึกๆ 4 วินาที กลั้นไว้ 4 วินาที และผ่อนออกช้าๆ 6 วินาที นะคะ 🫁')"
+                  class="inline-flex items-center space-x-1 rounded-md bg-slate-800/80 hover:bg-slate-700 border border-slate-700/80 px-2.5 py-1 text-xs text-slate-300 transition duration-150"
+                  title="Alt + 2"
+                >
+                  <span>🫁 ฝึกหายใจ</span>
+                  <kbd class="text-[9px] text-slate-400 font-mono">Alt+2</kbd>
+                </button>
+                <button
+                  type="button"
+                  onclick="insertQuickText('หากรู้สึกไม่ไหว สามารถโทรสายด่วนสุขภาพจิต 1323 ฟรีตลอด 24 ชั่วโมงได้เลยนะคะ 📞')"
+                  class="inline-flex items-center space-x-1 rounded-md bg-slate-800/80 hover:bg-slate-700 border border-slate-700/80 px-2.5 py-1 text-xs text-slate-300 transition duration-150"
+                  title="Alt + 3"
+                >
+                  <span>📞 สายด่วน 1323</span>
+                  <kbd class="text-[9px] text-slate-400 font-mono">Alt+3</kbd>
+                </button>
+                <button
+                  type="button"
+                  onclick="insertQuickText('ขอบคุณมากๆ นะคะที่ไว้วางใจปุยใจ 🌿')"
+                  class="inline-flex items-center space-x-1 rounded-md bg-slate-800/80 hover:bg-slate-700 border border-slate-700/80 px-2.5 py-1 text-xs text-slate-300 transition duration-150"
+                  title="Alt + 4"
+                >
+                  <span>💚 ขอบคุณนะ</span>
+                  <kbd class="text-[9px] text-slate-400 font-mono">Alt+4</kbd>
+                </button>
+              </div>
+              <button
+                type="button"
+                onclick="toggleShortcutsModal()"
+                class="inline-flex items-center space-x-1 rounded-md bg-slate-800/60 hover:bg-slate-700 text-xs font-medium text-slate-400 hover:text-slate-200 px-2.5 py-1 border border-slate-700/50 transition duration-150"
+              >
+                <span>⌨️ คู่มือคีย์ลัด</span>
+              </button>
+            </div>
+
+            <!-- Input Form -->
             <form
               id="chat-input-form"
               onsubmit="handleSend(event)"
@@ -306,6 +399,61 @@
           </div>
         </div>
       </main>
+    </div>
+
+    <!-- Keyboard Shortcuts Modal -->
+    <div id="shortcuts-modal" class="fixed inset-0 z-50 hidden flex items-center justify-center bg-slate-950/80 backdrop-blur-sm p-4">
+      <div class="w-full max-w-md rounded-2xl bg-slate-900 border border-slate-700 p-6 shadow-2xl space-y-5">
+        <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+          <div class="flex items-center space-x-2">
+            <span class="text-2xl">⌨️</span>
+            <div>
+              <h3 class="text-base font-bold text-white">คู่มือคีย์ลัด (Keyboard Shortcuts)</h3>
+              <p class="text-xs text-slate-400">ควบคุมและสั่งการระบบด้วยความรวดเร็ว</p>
+            </div>
+          </div>
+          <button onclick="toggleShortcutsModal()" class="text-slate-400 hover:text-white text-lg font-bold">&times;</button>
+        </div>
+
+        <div class="space-y-3 text-sm">
+          <div class="flex justify-between items-center py-1.5 border-b border-slate-800/50">
+            <span class="text-slate-300">สลับหน้า 📊 Analytics</span>
+            <div class="space-x-1"><kbd class="px-2 py-1 rounded bg-slate-800 border border-slate-700 text-xs text-slate-300 font-mono">Alt</kbd> + <kbd class="px-2 py-1 rounded bg-slate-800 border border-slate-700 text-xs text-slate-300 font-mono">1</kbd></div>
+          </div>
+          <div class="flex justify-between items-center py-1.5 border-b border-slate-800/50">
+            <span class="text-slate-300">สลับหน้า 🚨 Crisis Console</span>
+            <div class="space-x-1"><kbd class="px-2 py-1 rounded bg-slate-800 border border-slate-700 text-xs text-slate-300 font-mono">Alt</kbd> + <kbd class="px-2 py-1 rounded bg-slate-800 border border-slate-700 text-xs text-slate-300 font-mono">2</kbd></div>
+          </div>
+          <div class="flex justify-between items-center py-1.5 border-b border-slate-800/50">
+            <span class="text-pink-300 font-semibold">✨ ส่งการ์ดกิจกรรมพักใจ</span>
+            <div class="space-x-1"><kbd class="px-2 py-1 rounded bg-pink-950 border border-pink-700 text-xs text-pink-300 font-mono">Alt</kbd> + <kbd class="px-2 py-1 rounded bg-pink-950 border border-pink-700 text-xs text-pink-300 font-mono">A</kbd></div>
+          </div>
+          <div class="flex justify-between items-center py-1.5 border-b border-slate-800/50">
+            <span class="text-sky-300 font-semibold">🌿 ส่งการ์ดกิจกรรมชวนดูแลใจสั้นๆ</span>
+            <div class="space-x-1"><kbd class="px-2 py-1 rounded bg-sky-950 border border-sky-700 text-xs text-sky-300 font-mono">Alt</kbd> + <kbd class="px-2 py-1 rounded bg-sky-950 border border-sky-700 text-xs text-sky-300 font-mono">S</kbd></div>
+          </div>
+          <div class="flex justify-between items-center py-1.5 border-b border-slate-800/50">
+            <span class="text-slate-300">ข้อความตอบกลับด่วน (ให้กำลังใจ, ฝึกหายใจ)</span>
+            <div class="space-x-1"><kbd class="px-2 py-1 rounded bg-slate-800 border border-slate-700 text-xs text-slate-300 font-mono">Alt</kbd> + <kbd class="px-2 py-1 rounded bg-slate-800 border border-slate-700 text-xs text-slate-300 font-mono">1-4</kbd></div>
+          </div>
+          <div class="flex justify-between items-center py-1.5 border-b border-slate-800/50">
+            <span class="text-slate-300">โฟกัสช่องพิมพ์ข้อความ</span>
+            <div class="space-x-1"><kbd class="px-2 py-1 rounded bg-slate-800 border border-slate-700 text-xs text-slate-300 font-mono">Alt</kbd> + <kbd class="px-2 py-1 rounded bg-slate-800 border border-slate-700 text-xs text-slate-300 font-mono">C</kbd></div>
+          </div>
+          <div class="flex justify-between items-center py-1.5 border-b border-slate-800/50">
+            <span class="text-slate-300">ส่งข้อความในแชท</span>
+            <div class="space-x-1"><kbd class="px-2 py-1 rounded bg-teal-950 border border-teal-700 text-xs text-teal-300 font-mono">Enter</kbd></div>
+          </div>
+          <div class="flex justify-between items-center py-1.5">
+            <span class="text-slate-300">เปิด/ปิด ป็อบอัพคู่มือคีย์ลัด</span>
+            <div class="space-x-1"><kbd class="px-2 py-1 rounded bg-slate-800 border border-slate-700 text-xs text-slate-300 font-mono">Alt</kbd> + <kbd class="px-2 py-1 rounded bg-slate-800 border border-slate-700 text-xs text-slate-300 font-mono">K</kbd> / <kbd class="px-2 py-1 rounded bg-slate-800 border border-slate-700 text-xs text-slate-300 font-mono">?</kbd></div>
+          </div>
+        </div>
+
+        <div class="pt-2 text-right">
+          <button onclick="toggleShortcutsModal()" class="px-4 py-2 bg-teal-600 hover:bg-teal-500 text-white text-xs font-semibold rounded-lg transition duration-150">เข้าใจแล้ว (Close)</button>
+        </div>
+      </div>
     </div>
 
     <!-- Toast Alert Container for Suicidal/Crisis Cases -->
@@ -372,7 +520,13 @@
             const resultText = document.getElementById("reminderText");
 
             resultDiv.classList.remove("hidden");
-            resultText.innerText = `ส่งสำเร็จไปยังผู้รับคำดูแล ${data.pushed_count} จากทั้งหมด ${data.total_users} คน`;
+            if (type === "mindful") {
+              resultText.innerText = `✨ ส่งสำเร็จ: ส่งการ์ดกิจกรรมพักใจไปยังผู้รับการดูแล ${data.pushed_count} จากทั้งหมด ${data.total_users} คน`;
+            } else if (type === "short_care") {
+              resultText.innerText = `🌿 ส่งสำเร็จ: ส่งการ์ดกิจกรรมชวนดูแลใจสั้นๆ (AV-B01) ไปยังผู้รับการดูแล ${data.pushed_count} จากทั้งหมด ${data.total_users} คน`;
+            } else {
+              resultText.innerText = `ส่งสำเร็จไปยังผู้รับคำดูแล ${data.pushed_count} จากทั้งหมด ${data.total_users} คน`;
+            }
           })
           .catch((err) => {
             console.warn("Using mock sendReminder for Live Server preview:", err);
@@ -384,7 +538,13 @@
               const resultText = document.getElementById("reminderText");
 
               resultDiv.classList.remove("hidden");
-              resultText.innerText = `ส่งสำเร็จ (จำลองพรีวิว): ส่งไปยังผู้รับการดูแล 12 จากทั้งหมด 12 คน 🌿`;
+              if (type === "mindful") {
+                resultText.innerText = `✨ ส่งสำเร็จ (จำลองพรีวิว): ส่งการ์ดกิจกรรมพักใจไปยังผู้รับการดูแล 12 จากทั้งหมด 12 คน 🌿`;
+              } else if (type === "short_care") {
+                resultText.innerText = `🌿 ส่งสำเร็จ (จำลองพรีวิว): ส่งการ์ดกิจกรรมชวนดูแลใจสั้นๆ (AV-B01) ไปยังผู้รับการดูแล 12 จากทั้งหมด 12 คน 🌿`;
+              } else {
+                resultText.innerText = `ส่งสำเร็จ (จำลองพรีวิว): ส่งไปยังผู้รับการดูแล 12 จากทั้งหมด 12 คน 🌿`;
+              }
             }, 800);
           });
       }
@@ -649,6 +809,8 @@
 
         // Load controls
         const controlsContainer = document.getElementById("header-controls");
+        const btnMindful = document.getElementById("btn-send-mindful");
+        const btnShortCare = document.getElementById("btn-send-shortcare");
         if (user.claimed_by) {
           controlsContainer.innerHTML = `
                     <button onclick="releaseCase('${user.user_id}')" class="inline-flex items-center rounded-lg bg-emerald-600/15 border border-emerald-500/30 px-3.5 py-1.5 text-xs font-semibold text-emerald-400 hover:bg-emerald-600/30 transition duration-200">
@@ -656,6 +818,8 @@
                     </button>`;
           document.getElementById("chat-input-text").disabled = false;
           document.getElementById("chat-send-btn").disabled = false;
+          if (btnMindful) btnMindful.disabled = false;
+          if (btnShortCare) btnShortCare.disabled = false;
         } else {
           controlsContainer.innerHTML = `
                     <button onclick="claimCase('${user.user_id}')" class="inline-flex items-center rounded-lg bg-rose-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-rose-500 shadow-md transition duration-200">
@@ -663,6 +827,8 @@
                     </button>`;
           document.getElementById("chat-input-text").disabled = true;
           document.getElementById("chat-send-btn").disabled = true;
+          if (btnMindful) btnMindful.disabled = true;
+          if (btnShortCare) btnShortCare.disabled = true;
         }
 
         // Load History
@@ -919,6 +1085,192 @@
             container.scrollTop = container.scrollHeight;
           });
       }
+
+      function sendMindfulCard() {
+        if (!activeUserId) return;
+        const btn = document.getElementById("btn-send-mindful");
+        if (btn) btn.disabled = true;
+
+        fetch("/api/takeover/send_mindful", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ user_id: activeUserId }),
+        })
+          .then((res) => {
+            if (!res.ok) throw new Error("API not available");
+            return res.json();
+          })
+          .then((data) => {
+            if (btn) btn.disabled = false;
+            loadChatHistory(activeUserId);
+          })
+          .catch((err) => {
+            console.warn("Using mock sendMindfulCard for Live Server preview:", err);
+            if (btn) btn.disabled = false;
+            const container = document.getElementById("chat-messages-container");
+            const user = activeUserList.find((u) => u.user_id === activeUserId);
+            const day = user ? user.day : 1;
+            const cardHtml = `
+              <div class="flex justify-end">
+                  <div class="max-w-[75%] space-y-1">
+                      <span class="text-[10px] text-slate-500 block px-1 text-right">นักจิตวิทยาคลินิก (Human)</span>
+                      <div class="rounded-2xl p-4 bg-gradient-to-br from-pink-950 to-rose-950 border border-pink-500/40 text-slate-100 shadow-xl space-y-2">
+                          <div class="flex items-center space-x-2 text-pink-300 font-bold text-sm">
+                              <span>✨</span>
+                              <span>กิจกรรมพักใจ (Day ${day})</span>
+                          </div>
+                          <div class="bg-slate-900/70 p-3 rounded-xl border border-pink-500/20 text-xs">
+                              <div class="font-bold text-pink-200">📖 ชวนทำกิจกรรมพักใจ</div>
+                              <p class="text-slate-300 mt-1">ลองอบกอดตัวเองและฝึกสร้างนิสัยรักตัวเอง พร้อมเข้าใจความเป็นคุณ</p>
+                          </div>
+                          <div class="pt-1">
+                              <div class="w-full text-center py-2 rounded-xl bg-pink-600 text-white font-semibold text-xs shadow">ขอบคุณนะ 🌿</div>
+                          </div>
+                      </div>
+                  </div>
+              </div>`;
+            if (container.innerHTML.includes("ไม่มีประวัติการพูดคุย")) {
+              container.innerHTML = "";
+            }
+            container.innerHTML += cardHtml;
+            container.scrollTop = container.scrollHeight;
+          });
+      }
+
+      function sendShortCareCard(practiceCode = "AV-B01") {
+        if (!activeUserId) return;
+        const btn = document.getElementById("btn-send-shortcare");
+        if (btn) btn.disabled = true;
+
+        fetch("/api/takeover/send_short_care", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ user_id: activeUserId, practice_code: practiceCode }),
+        })
+          .then((res) => {
+            if (!res.ok) throw new Error("API not available");
+            return res.json();
+          })
+          .then((data) => {
+            if (btn) btn.disabled = false;
+            loadChatHistory(activeUserId);
+          })
+          .catch((err) => {
+            console.warn("Using mock sendShortCareCard for Live Server preview:", err);
+            if (btn) btn.disabled = false;
+            const container = document.getElementById("chat-messages-container");
+            const cardHtml = `
+              <div class="flex justify-end">
+                  <div class="max-w-[75%] space-y-1">
+                      <span class="text-[10px] text-slate-500 block px-1 text-right">นักจิตวิทยาคลินิก (Human)</span>
+                      <div class="rounded-2xl p-4 bg-slate-900 border border-sky-500/40 text-slate-100 shadow-xl space-y-3">
+                          <div class="flex items-center space-x-2 text-sky-400 font-bold text-sm bg-sky-950/60 p-2.5 rounded-xl border border-sky-500/20">
+                              <span>🌿</span>
+                              <span>ชวนดูแลใจสั้นๆ</span>
+                          </div>
+                          <div class="space-y-1.5 px-1">
+                              <div class="font-bold text-white text-xs">📖 AV-B01: คลายกายที่กำลังต้าน</div>
+                              <p class="text-[11px] text-teal-400">💡 เหมาะสำหรับ: โกรธ หงุดหงิด รับไม่ได้ ตึง กรามแน่น ไหล่แข็ง มือเกร็ง หน้าอกแน่น</p>
+                          </div>
+                          <div class="flex space-x-2 pt-1">
+                              <div class="flex-1 text-center py-2 rounded-xl bg-sky-600 text-white font-semibold text-xs shadow">ลองทำเลย 🌿</div>
+                              <div class="flex-1 text-center py-2 rounded-xl bg-slate-700 text-slate-300 font-semibold text-xs shadow">ยังไม่อยาก... 🍃</div>
+                          </div>
+                      </div>
+                  </div>
+              </div>`;
+            if (container.innerHTML.includes("ไม่มีประวัติการพูดคุย")) {
+              container.innerHTML = "";
+            }
+            container.innerHTML += cardHtml;
+            container.scrollTop = container.scrollHeight;
+          });
+      }
+
+      function insertQuickText(text) {
+        const input = document.getElementById("chat-input-text");
+        if (input && !input.disabled) {
+          input.value = text;
+          input.focus();
+        }
+      }
+
+      function toggleShortcutsModal() {
+        const modal = document.getElementById("shortcuts-modal");
+        if (modal) {
+          modal.classList.toggle("hidden");
+        }
+      }
+
+      // Keyboard Shortcuts Event Listener
+      document.addEventListener("keydown", function (e) {
+        // Alt + 1 : Switch to Analytics tab or Quick text 1
+        if (e.altKey && (e.key === "1" || e.code === "Digit1")) {
+          e.preventDefault();
+          const chatInput = document.getElementById("chat-input-text");
+          if (chatInput && !chatInput.disabled) {
+            insertQuickText("ปุยใจอยากบอกว่าคุณเก่งมากแล้วนะคะที่ผ่านวันนี้มาได้ 🌿");
+          } else {
+            switchTab("analytics");
+          }
+        }
+        // Alt + 2 : Switch to Crisis Console tab or Quick text 2
+        else if (e.altKey && (e.key === "2" || e.code === "Digit2")) {
+          e.preventDefault();
+          const chatInput = document.getElementById("chat-input-text");
+          if (chatInput && !chatInput.disabled) {
+            insertQuickText("ลองหายใจเข้าลึกๆ 4 วินาที กลั้นไว้ 4 วินาที และผ่อนออกช้าๆ 6 วินาที นะคะ 🫁");
+          } else {
+            switchTab("takeover");
+          }
+        }
+        // Alt + 3 : Quick text 3
+        else if (e.altKey && (e.key === "3" || e.code === "Digit3")) {
+          e.preventDefault();
+          insertQuickText("หากรู้สึกไม่ไหว สามารถโทรสายด่วนสุขภาพจิต 1323 ฟรีตลอด 24 ชั่วโมงได้เลยนะคะ 📞");
+        }
+        // Alt + 4 : Quick text 4
+        else if (e.altKey && (e.key === "4" || e.code === "Digit4")) {
+          e.preventDefault();
+          insertQuickText("ขอบคุณมากๆ นะคะที่ไว้วางใจปุยใจ 🌿");
+        }
+        // Alt + A or Alt + M : Send Mindful Card (กิจกรรมพักใจ)
+        else if (e.altKey && (e.key.toLowerCase() === "a" || e.key.toLowerCase() === "m")) {
+          e.preventDefault();
+          const btnMindful = document.getElementById("btn-send-mindful");
+          if (activeUserId && btnMindful && !btnMindful.disabled) {
+            sendMindfulCard();
+          }
+        }
+        // Alt + S : Send Short Self-Care Card (กิจกรรมชวนดูแลใจสั้นๆ)
+        else if (e.altKey && e.key.toLowerCase() === "s") {
+          e.preventDefault();
+          const btnShortCare = document.getElementById("btn-send-shortcare");
+          if (activeUserId && btnShortCare && !btnShortCare.disabled) {
+            sendShortCareCard();
+          }
+        }
+        // Alt + C : Focus Chat Input
+        else if (e.altKey && e.key.toLowerCase() === "c") {
+          e.preventDefault();
+          const chatInput = document.getElementById("chat-input-text");
+          if (chatInput && !chatInput.disabled) {
+            chatInput.focus();
+          }
+        }
+        // Alt + K or Shift + ? : Toggle Shortcuts Modal
+        else if ((e.altKey && e.key.toLowerCase() === "k") || (e.shiftKey && e.key === "?")) {
+          e.preventDefault();
+          toggleShortcutsModal();
+        }
+        // Esc : Close Shortcuts Modal
+        else if (e.key === "Escape") {
+          const modal = document.getElementById("shortcuts-modal");
+          if (modal && !modal.classList.contains("hidden")) {
+            modal.classList.add("hidden");
+          }
+        }
+      });
 
       // Automatic Polling loops
       setInterval(() => {

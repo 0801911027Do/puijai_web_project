@@ -1,12 +1,18 @@
-from aiohttp import client_exceptions
-import os
-import time
 import json
+import logging
+import os
 import re
-from threading import Lock
+import time
 from concurrent.futures import ThreadPoolExecutor
+from threading import Lock
+
+# pyrefly: ignore [missing-import]
+from aiohttp import client_exceptions
+# pyrefly: ignore [missing-import]
 from google import genai
+# pyrefly: ignore [missing-import]
 from google.genai import types
+# pyrefly: ignore [missing-import]
 from pydantic import BaseModel, Field
 
 try:
@@ -14,14 +20,34 @@ try:
 except ImportError:
     GEMINI_MODEL = os.getenv('GEMINI_MODEL', 'gemini-2.5-flash')
 
-from config import GEMINI_API_KEY, METRICS_FILE, CACHE_FILE
+from config import CACHE_FILE, GEMINI_API_KEY, METRICS_FILE
 from database import USE_FIREBASE, db
 
-# Initialize GenAI Client
-client = genai.Client(api_key=GEMINI_API_KEY) if GEMINI_API_KEY else None
+logger = logging.getLogger(__name__)
+
+# Lazy initialization for GenAI Client to prevent blocking during module import
+_client_instance = None
+
+def get_gemini_client():
+    global _client_instance
+    if _client_instance is not None:
+        return _client_instance
+    if not GEMINI_API_KEY:
+        return None
+    try:
+        _client_instance = genai.Client(api_key=GEMINI_API_KEY)
+    except Exception as e:
+        logger.warning("Failed to initialize genai.Client: %s", e)
+        _client_instance = None
+    return _client_instance
+
+def __getattr__(name: str):
+    if name == "client":
+        return get_gemini_client()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 # Supported Gemini models with automatic fallback
-_fallback_candidates = [GEMINI_MODEL, "gemini-2.5-flash", "gemini-2.0-flash", "gemini-2.0-flash-lite", "gemini-1.5-flash"]
+_fallback_candidates = [GEMINI_MODEL, "gemini-2.5-flash", "gemini-2.0-flash", "gemini-2.0-flash-lite"]
 DEFAULT_GEMINI_MODELS = list(dict.fromkeys([m for m in _fallback_candidates if m]))
 
 # Cache & Metrics
@@ -85,7 +111,16 @@ def load_cache():
             pass
     return {}
 
+MAX_CACHE_ENTRIES = 1000
+
 def save_cache(cache_data):
+    """Save response cache asynchronously with capacity pruning to prevent memory leak."""
+    if isinstance(cache_data, dict) and len(cache_data) > MAX_CACHE_ENTRIES:
+        # Keep latest MAX_CACHE_ENTRIES items
+        pruned_keys = list(cache_data.keys())[:-MAX_CACHE_ENTRIES]
+        for k in pruned_keys:
+            cache_data.pop(k, None)
+
     def _save():
         with cache_file_lock:
             if USE_FIREBASE and db:
@@ -169,29 +204,22 @@ def generate_smart_local_reply(contents, instruction=""):
 
     np = f" {name_clause}" if name_clause else ""
 
-    # Dynamic Event & Situation Extractor
-    clean_text = user_text.strip()
-    event_summary = f"เรื่อง '{clean_text[:30]}...'" if len(clean_text) > 30 else (f"เรื่อง '{clean_text}'" if len(clean_text) > 3 else "สิ่งที่เพิ่งเล่ามา")
-
     if any(k in text_lower for k in ["เครียด", "กดดัน", "งานเยอะ", "เรียนหนัก", "สอบ"]):
         options = [
-            f"ฟัง{np}เล่าเกี่ยวกับ{event_summary}แล้ว ปุยใจจุกและเข้าใจเลยน้า 💛 ช่วงนี้คงตึงและกดดันใจมากๆ เลยใช่ไหมคะ... พักจิบน้ำเย็นๆ ปล่อยใจผ่อนคลายสักแป๊บน้า ปุยใจคอยรับฟังเรื่องนี้เสมอนะคะ ✨",
-            f"ฟังเรื่อง{event_summary}แล้ว ปุยใจรู้สึกได้เลยค่ะ{np} ว่าเรื่องนี้มันตึงและกดดันใจมาก 🌿 ลองถอนหายใจยาวๆ สักนิดน้า ปุยใจพร้อมโอบอุ้มความรู้สึกของคุณตรงนี้ค่ะ",
-            f"เจอกับ{event_summary}คงเหนื่อยล้าและกดดันมากจริงๆ เลยใช่ไหมคะ{np} 💛 ไม่ต้องรีบเร่งตัวเองนะ ปุยใจพร้อมอยู่เป็นเพื่อนและร่วมรับฟังเรื่องนี้เสมอนะคะ ✨"
+            f"ช่วงนี้ภาระและความคาดหวังคงโถมเข้ามาพร้อมกันใช่ไหมคะ{np} 💛---การรู้สึกตึงและอึดอัดเป็นเรื่องธรรมชาติมากๆ เมื่อเราต้องแบกรับอะไรหลายอย่าง---ลองค่อยๆ หายใจเข้าลึกๆ ปล่อยให้ตัวเองได้พักสักก้าวน้า ปุยใจคอยอยู่เป็นพื้นที่ปลอดภัยให้คุณเสมอค่ะ 🌿",
+            f"สัมผัสได้ถึงความตึงและความกดดันในใจเลยค่ะ{np} 🌿---ไม่แปลกเลยที่คุณจะรู้สึกหนักหน่วงขนาดนี้---ไม่ต้องรีบเร่งตัวเองนะ ปุยใจพร้อมโอบอุ้มและอยู่เคียงข้างคุณเสมอค่ะ ✨"
         ]
         return random.choice(options)
     elif any(k in text_lower for k in ["เหนื่อย", "ท้อ", "ไม่ไหว", "เหนื่อยมาก", "หมดแรง"]):
         options = [
-            f"โอบกอดแน่นๆ น้า{np} 💛 ลุยกับ{event_summary}มาจนเหนื่อยขนาดนี้ ทิ้งตัวลงพักได้เลยนะ ไม่ต้องฝืนเลย ปุยใจพร้อมโอบรับความล้าของคุณตรงนี้เสมอค่ะ ✨",
-            f"ส่งอ้อมกอดนุ่มๆ ไปให้น้า{np} 🌿 เรื่อง{event_summary}คุณทำเต็มที่และเก่งมากๆ แล้ว เหนื่อยก็ปล่อยใจพักผ่อนได้เลยนะ ปุยใจจุกแทนและเคียงข้างคุณเสมอค่ะ",
-            f"เข้าใจความรู้สึกท้อกับ{event_summary}อย่างที่สุดเลยค่ะ{np} 💛 วันนี้พักใจก่อนน้า ไม่ต้องกดดันตัวเอง ปุยใจคอยรับฟังและเป็นกำลังใจอยู่ข้างๆ เสมอค่ะ ✨"
+            f"การทุ่มเทลุยมาอย่างต่อเนื่อง ย่อมทำให้พลังกายและใจล้าได้เป็นเรื่องธรรมดาเลยน้า{np} 💛---วันนี้ทิ้งตัวลงพักผ่อนได้เต็มที่ ไม่ต้องฝืนหรือกดดันตัวเองเลยนะ---ปุยใจส่งอ้อมกอดนุ่มๆ มาโอบอุ้มความล้าของคุณตรงนี้เสมอค่ะ ✨",
+            f"ส่งอ้อมกอดและกำลังใจมาให้อย่างที่สุดเลยน้า{np} 🌿---คุณทำเต็มที่และเก่งมากๆ แล้วในจุดที่ยืนอยู่---เหนื่อยก็พักผ่อนให้สบายใจนะ ปุยใจพร้อมเคียงข้างคุณเสมอค่ะ 💛"
         ]
         return random.choice(options)
     elif any(k in text_lower for k in ["เศร้า", "ร้องไห้", "เสียใจ", "ดิ่ง"]):
         options = [
-            f"ฟังเรื่อง{event_summary}แล้ว ปุยใจเจ็บแทนในอกเลยน้า{np} 💛 ปล่อยความเสียใจไหลออกมาได้เลยนะ ไม่ต้องเกรงใจเลย ปุยใจพร้อมโอบรับความรู้สึกของคุณตรงนี้เสมอค่ะ ✨",
-            f"เข้าใจเลยว่าเรื่อง{event_summary}มันหน่วง จุก และดิ่งมากจริงๆ{np} 🌿 ไม่ต้องเก็บไว้คนเดียวเด็ดขาดน้า ปุยใจพร้อมอยู่เคียงข้างและรับฟังเสมอค่ะ",
-            f"โอบกอดใจไว้นะคะ{np} 💛 กับเรื่อง{event_summary} ร้องไห้หรือระบายออกมาได้เต็มที่เลยนะ ปุยใจจะคอยอยู่ข้างๆ ไม่ไปไหนแน่นอนค่ะ ✨"
+            f"ความรู้สึกจุกและดิ่งในใจตอนนี้ มันสมเหตุสมผลมากๆ เลยนะ{np} 💛---อนุญาตให้ความเสียใจได้ไหลออกมาได้เลย ไม่ต้องเกรงใจใครนะ---ปุยใจจะคอยอยู่เคียงข้าง และประคองหัวใจคุณตรงนี้ไม่ไปไหนแน่นอนค่ะ ✨",
+            f"โอบกอดใจไว้นะคะ{np} 🌿---ไม่ว่าจะรู้สึกหนักหน่วงแค่ไหน ไม่ต้องเก็บไว้คนเดียวเด็ดขาดน้า---ปุยใจพร้อมอยู่เป็นพื้นที่ปลอดภัยและรับฟังคุณเสมอค่ะ 💛"
         ]
         return random.choice(options)
     elif any(k in text_lower for k in ["สวัสดี", "หวัดดี", "มอนิ่ง", "ทัก", "ปุยใจ"]):
@@ -217,9 +245,9 @@ def generate_smart_local_reply(contents, instruction=""):
         return random.choice(options)
     else:
         options = [
-            f"ปุยใจตั้งใจฟังเกี่ยวกับ{event_summary}อยู่นะคะ{np} 💛 สัมผัสได้ถึงความรู้สึกในใจเลยน้า ลองพิมพ์เล่าขยายความเพิ่มให้ฟังได้เสมอเลย ปุยใจอยู่เคียงข้างคุณค่ะ ✨",
-            f"ฟังเรื่อง{event_summary}แล้ว ปุยใจเข้าใจความรู้สึกเลยนะคะ{np} 🌿 มีรายละเอียดตรงไหนอยากระบายเพิ่ม ปุยใจพร้อมฟังเสมอน้า ✨",
-            f"ปุยใจพร้อมอยู่เป็นเพื่อนรับฟังเกี่ยวกับ{event_summary}เสมอเลยค่ะ{np} 💛 บอกเล่าสิ่งที่อยู่ในใจเพิ่มเติมมาได้เลยน้า ✨"
+            f"ปุยใจตั้งใจฟังและอยู่เคียงข้างคุณเสมอนะคะ{np} 💛 สัมผัสได้ถึงความรู้สึกในใจที่คุณถ่ายทอดมาเลยนะ ลองพิมพ์เล่าเพิ่มเติมได้ตลอดเลย ปุยใจพร้อมรับฟังค่ะ ✨",
+            f"ปุยใจรับรู้และพร้อมอยู่ข้างๆ คุณเสมอนะคะ{np} 🌿 มีรายละเอียดตรงไหนอยากระบายเพิ่ม บอกเล่าส่งมาได้สบายๆ เลยน้า 💛",
+            f"ปุยใจพร้อมอยู่เป็นเพื่อนรับฟังคุณเสมอเลยค่ะ{np} 💛 บอกเล่าสิ่งที่อยู่ในใจเพิ่มเติมมาได้เสมอเลยนะคะ ✨"
         ]
         return random.choice(options)
 
@@ -229,6 +257,7 @@ class FallbackResponse:
 
 def generate_content_with_fallback(client, contents, instruction="", temperature=0.85, use_cache=False):
     """เรียกใช้ Gemini API โดยมีระบบ Fallback, Retry, Dynamic Sampling, Circuit Breaker และ Metrics Logging"""
+    client = client or get_gemini_client()
     cache_key = None
     if use_cache:
         try:
@@ -245,33 +274,49 @@ def generate_content_with_fallback(client, contents, instruction="", temperature
 
     # Convert dict-based contents to types.Content for google-genai SDK compatibility
     sdk_contents = []
+    normalized_list = []
     if isinstance(contents, list):
         for msg in contents:
             if isinstance(msg, dict):
-                role = msg.get("role", "user")
-                if role == "system":
-                    role = "user"
-                parts = []
-                msg_parts = msg.get("parts", [])
-                if msg_parts:
-                    for p in msg_parts:
-                        if isinstance(p, dict) and "text" in p:
-                            parts.append(types.Part.from_text(text=p["text"]))
-                        elif isinstance(p, str):
-                            parts.append(types.Part.from_text(text=p))
-                        else:
-                            parts.append(p)
-                elif "text" in msg and msg["text"]:
-                    parts.append(types.Part.from_text(text=str(msg["text"])))
-                
-                if parts:
-                    sdk_contents.append(types.Content(role=role, parts=parts))
-            elif isinstance(msg, str) and msg:
-                sdk_contents.append(types.Content(role="user", parts=[types.Part.from_text(text=msg)]))
-            else:
-                sdk_contents.append(msg)
-    elif isinstance(contents, str) and contents:
-        sdk_contents.append(types.Content(role="user", parts=[types.Part.from_text(text=contents)]))
+                r = str(msg.get("role") or "user").strip().lower()
+                role = "model" if r in ("model", "assistant", "bot") else "user"
+                txt = ""
+                if "text" in msg and msg["text"]:
+                    txt = str(msg["text"]).strip()
+                elif "content" in msg and msg["content"]:
+                    txt = str(msg["content"]).strip()
+                elif "parts" in msg and msg["parts"]:
+                    pts = []
+                    for p in msg["parts"]:
+                        if isinstance(p, dict) and "text" in p and p["text"]:
+                            pts.append(str(p["text"]).strip())
+                        elif isinstance(p, str) and p.strip():
+                            pts.append(p.strip())
+                    txt = "\n".join(pts)
+                if txt:
+                    normalized_list.append({"role": role, "text": txt})
+            elif isinstance(msg, str) and msg.strip():
+                normalized_list.append({"role": "user", "text": msg.strip()})
+    elif isinstance(contents, str) and contents.strip():
+        normalized_list.append({"role": "user", "text": contents.strip()})
+
+    # Merge consecutive messages with the same role (Gemini API requirement)
+    merged = []
+    for item in normalized_list:
+        if merged and merged[-1]["role"] == item["role"]:
+            merged[-1]["text"] += "\n" + item["text"]
+        else:
+            merged.append(item)
+
+    # Ensure conversation starts with 'user' turn
+    while merged and merged[0]["role"] != "user":
+        merged.pop(0)
+
+    for item in merged:
+        sdk_contents.append(types.Content(role=item["role"], parts=[types.Part.from_text(text=item["text"])]))
+
+    if not sdk_contents:
+        sdk_contents.append(types.Content(role="user", parts=[types.Part.from_text(text="สวัสดี")]))
 
     if not client:
         print("⚠️ Gemini Client is not initialized (missing or invalid API key). Returning warm smart local response.")
@@ -359,7 +404,11 @@ def generate_content_with_fallback(client, contents, instruction="", temperature
             except Exception as e:
                 last_exception = e
                 _model_fail_counts[model] = _model_fail_counts.get(model, 0) + 1
-                print(f"⚠️ โมเดล {model} ขัดข้อง (Attempt {attempt+1}, fails: {_model_fail_counts[model]}): {e}")
+                err_str = str(e)
+                if "429" in err_str or "RESOURCE_EXHAUSTED" in err_str:
+                    print(f"⏳ [Quota Limit] โมเดล {model} ถึงขีดจำกัดโควตาฟรีประจำวัน/นาที สลับโมเดล fallback ทันที...")
+                else:
+                    print(f"⚠️ โมเดล {model} ขัดข้อง (Attempt {attempt+1}, fails: {_model_fail_counts[model]}): {err_str[:120]}")
                 
                 # Record error in metrics
                 try:
@@ -375,11 +424,9 @@ def generate_content_with_fallback(client, contents, instruction="", temperature
                     print(f"⚡ [Circuit Breaker Triggered] โมเดล {model} ถูกข้ามชั่วคราว")
                     break
 
-                # If quota/rate limit error, backoff and retry
-                if "429" in str(e) or "RESOURCE_EXHAUSTED" in str(e) or "quota" in str(e).lower():
-                    sleep_time = 2 ** attempt
-                    print(f"⏳ Quota exceeded. Retrying in {sleep_time}s...")
-                    time.sleep(sleep_time)
+                # If quota/rate limit error, jump to next fallback model immediately without blocking
+                if "429" in err_str or "RESOURCE_EXHAUSTED" in err_str or "quota" in err_str.lower():
+                    break
                 else:
                     break
             
@@ -396,6 +443,7 @@ class ScoreExtraction(BaseModel):
     has_resistance: bool = Field(default=False, description="True if the user refuses to give a score or says they don't want to answer.")
 
 def extract_score_via_gemini(client, text):
+    client = client or get_gemini_client()
     if not client or not text:
         return None, False
     try:
@@ -424,7 +472,11 @@ def extract_score_via_gemini(client, text):
             data = json.loads(response.text)
             return data.get("score"), data.get("has_resistance", False)
         except Exception as e:
-            print(f"⚠️ Gemini score extraction error with model {model}: {e}")
+            err_msg = str(e)
+            if "429" in err_msg or "RESOURCE_EXHAUSTED" in err_msg:
+                print(f"⏳ [Quota Notice] Model {model} reached API free tier limit. Switching to local rule fallback.")
+            else:
+                print(f"⚠️ Gemini score extraction notice ({model}): {err_msg[:120]}")
 
     score = extract_score_from_thai(text)
     resistance_keywords = ["ไม่อยาก", "ไม่รู้", "ไม่ทำ", "ปฏิเสธ", "ข้าม", "ไม่บอก"]
@@ -432,6 +484,7 @@ def extract_score_via_gemini(client, text):
     return score, has_resistance
 
 def classify_stress_care_track(client, history):
+    client = client or get_gemini_client()
     if not client or not history:
         return "ความเครียดทั่วไป"
     
@@ -475,37 +528,61 @@ def classify_stress_care_track(client, history):
                     return cat
             return "ความเครียดทั่วไป"
         except Exception as e:
-            print(f"⚠️ Error classifying care track: {e}")
+            err_msg = str(e)
+            if "429" in err_msg or "RESOURCE_EXHAUSTED" in err_msg:
+                print(f"⏳ [Quota Notice] Model {model} reached API limit for care track classification.")
+            else:
+                print(f"⚠️ Notice classifying care track ({model}): {err_msg[:120]}")
     return "ความเครียดทั่วไป"
 
 def update_user_profile_if_needed(client, state):
-    """วิเคราะห์บทสนทนาและสร้างสรุปความทรงจำผู้ใช้ (User Profile Memory Summary) และจำแนกประเภทข้อมูลทางคลินิก"""
+    """วิเคราะห์บทสนทนาและสร้างสรุปความทรงจำผู้ใช้ มิติอารมณ์ และความต้องการทางจิตใจ (High-EQ Context & Emotional Memory)"""
+    client = client or get_gemini_client()
     if not client:
         return
-        
     history = state.get("history", [])
-    if len(history) < 3:
+    if len(history) < 2:
         return
         
     turns = state.get("conversation_turns", 0)
-    if turns == 0 or (turns % 3 != 0 and turns % 5 != 0):
+    # Run memory update every 2 turns or if memory is still empty
+    if turns > 0 and turns % 2 != 0 and state.get("user_profile"):
         return
         
-    print(f"🧠 [Memory Agent] เริ่มต้นวิเคราะห์และสรุปประวัติผู้ใช้และแยกประเภทอาการ...")
-    
+    if not client:
+        # Fallback local memory summary if Gemini client is offline
+        recent_user_msgs = [m.get("text", "") for m in history if isinstance(m, dict) and m.get("role") == "user" and m.get("text")]
+        if recent_user_msgs:
+            last_msg = recent_user_msgs[-1].strip()
+            if len(last_msg) > 5 and not state.get("user_profile"):
+                state["user_profile"] = f"ผู้ฟังเล่าเรื่องราวความรู้สึกว่า: '{last_msg[:80]}'"
+        return
+
+    logger.info("🧠 [Memory Agent] Extracting High-EQ Emotional Memory & User Context...")
+
+    MAX_PROFILE_HISTORY_MESSAGES = 25
+    MAX_MESSAGE_CHARS = 800
+    recent_history = history[-MAX_PROFILE_HISTORY_MESSAGES:]
+
     chat_str = ""
-    for msg in history:
+    for msg in recent_history:
         role = "ผู้ใช้" if msg.get("role") == "user" else "ปุยใจ"
-        text = msg.get("text", "")
+        text = msg.get("text", "") or ""
+        if len(text) > MAX_MESSAGE_CHARS:
+            text = text[:MAX_MESSAGE_CHARS] + "..."
         chat_str += f"{role}: {text}\n"
         
     instruction = (
-        "You are a helpful profile extraction assistant. Analyze the conversation history between the user and Puijai. "
-        "Extract key personal details about the user that Puijai should remember in the long term, such as their name, job/study status, "
-        "pets, hobbies, close relationships mentioned, or major stressors. "
-        "Write a concise, 1-2 sentence summary in Thai, keeping it friendly and supportive. "
-        "Do NOT mention any clinical diagnoses. Just summarize the core facts about their life. "
-        "Example output: 'ผู้ใช้เลี้ยงสุนัขชื่อปังปอนด์ กำลังเครียดเรื่องงานวิจัยปีสุดท้าย และชอบวาดรูปเพื่อคลายเครียด'"
+        "You are an expert high-EQ psychological memory agent for a counseling chatbot named Puijai. "
+        "Your task is to extract a rich, high-EQ emotional memory profile of the user from the conversation history. "
+        "\nTarget Structure (Write 2-4 clear, warm sentences in Thai):\n"
+        "- 📖 เรื่องราวและเหตุการณ์หลัก: (สิ่งที่เกิดขึ้น เช่น ปัญหาการเรียน, งาน, ความสัมพันธ์, เหตุการณ์กระทบใจ)\n"
+        "- 💖 มิติอารมณ์และความรู้สึกที่ซ่อนอยู่: (ความล้าลึกๆ, ความกลัวล้มเหลว, ความนอยด์, ความรู้สึกทุ่มเทแต่ไม่มีใครเห็นค่า)\n"
+        "- 🌿 ความต้องการทางจิตใจ: (ต้องการการรับฟังอย่างไม่ตัดสิน, ต้องการพักผ่อน, หรือต้องการอ้อมกอดทางใจ)\n"
+        "\nRules:\n"
+        "1. Seamlessly merge current memory with new details.\n"
+        "2. Avoid dry clinical terms — use warm, empathetic Thai narrative.\n"
+        "3. Focus on capturing emotional nuance so Puijai can respond with high-EQ empathy."
     )
     
     current_profile = state.get("user_profile", "")
@@ -524,9 +601,11 @@ def update_user_profile_if_needed(client, state):
             summary = response.text.strip()
             if summary and len(summary) > 5:
                 state["user_profile"] = summary
-                print(f"🧠 [Memory Agent Success] สรุปประวัติสำเร็จ: {summary}")
+                logger.info("🧠 Memory profile updated successfully.")
+                print(f"🧠 [Memory Agent Success] สรุปประวัติและเนื้อเรื่องสำเร็จ: {summary}")
                 break
         except Exception as e:
+            logger.warning("Memory update error with model %s: %s", model, e)
             print(f"⚠️ Memory Agent error with model {model}: {e}")
 
     # Extract Clinical Metrics
@@ -540,6 +619,7 @@ def update_user_profile_if_needed(client, state):
     )
     for model in DEFAULT_GEMINI_MODELS:
         try:
+            chat_str = None
             response = client.models.generate_content(
                 model=model,
                 contents=chat_str,
@@ -553,9 +633,13 @@ def update_user_profile_if_needed(client, state):
                 res_text = re.sub(r"^```(json)?", "", res_text)
                 res_text = re.sub(r"```$", "", res_text).strip()
             data = json.loads(res_text)
+            # pyrefly: ignore [unknown-name]
             state["primary_stressor"] = data.get("primary_stressor", "ไม่ระบุ")
+            # pyrefly: ignore [unknown-name]
             state["state_feeling"] = data.get("state_feeling", "ไม่ระบุ")
+            # pyrefly: ignore [unknown-name]
             state["coping_strategy"] = data.get("coping_strategy", "ไม่ระบุ")
+            # pyrefly: ignore [unknown-name]
             print(f"🏥 [Clinical Agent Success] Stressor: {state['primary_stressor']}, Feeling: {state['state_feeling']}, Coping: {state['coping_strategy']}")
             break
         except Exception as e:
@@ -598,6 +682,7 @@ def should_skip_safety_screening(text, image_bytes=None, audio_bytes=None):
     return False
 
 def check_user_safety(client, text="", image_bytes=None, image_mime=None, audio_bytes=None, audio_mime=None):
+    client = client or get_gemini_client()
     if not client:
         return "SAFE"
         
@@ -683,6 +768,7 @@ def check_user_safety(client, text="", image_bytes=None, image_mime=None, audio_
     return "SAFE"
 
 def extract_multimodal_content(client, image_bytes=None, image_mime=None, audio_bytes=None, audio_mime=None, video_bytes=None, video_mime=None):
+    client = client or get_gemini_client()
     if not client:
         return ""
         
@@ -831,6 +917,7 @@ def classify_practice_selection(client, history, user_text=""):
         return axis, base, "Fallback rules applied"
 
     # If Gemini is not initialized, run fallback directly
+    client = client or get_gemini_client()
     if not client:
         axis, base, reason = get_fallback_classification()
         return axis, base, reason

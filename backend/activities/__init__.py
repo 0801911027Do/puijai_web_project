@@ -9,6 +9,15 @@ for s in (sys.stdout, sys.stderr):
         except Exception:
             pass
 
+# Ensure parent directories (backend and project) are in sys.path
+activities_dir = os.path.dirname(os.path.abspath(__file__))
+backend_dir = os.path.dirname(activities_dir)
+project_dir = os.path.dirname(backend_dir)
+
+for d in (backend_dir, project_dir):
+    if d not in sys.path:
+        sys.path.insert(0, d)
+
 ACTIVITY_REGISTRY = {}
 ALL_ACTIVITIES = []
 
@@ -20,17 +29,26 @@ def register_activity(module):
 def load_activities():
     ACTIVITY_REGISTRY.clear()
     ALL_ACTIVITIES.clear()
-    for _, name, _ in pkgutil.iter_modules([os.path.dirname(__file__)]):
+    pkg_name = __package__ if __package__ else "activities"
+    for _, name, _ in pkgutil.iter_modules([activities_dir]):
         if name == '__init__':
             continue
         try:
-            register_activity(importlib.import_module(f"activities.{name}"))
+            mod = importlib.import_module(f".{name}", package=pkg_name)
+            register_activity(mod)
             print(f"[Activity] Loaded plugin: {name}")
         except Exception as e:
             try:
-                register_activity(importlib.import_module(f"backend.activities.{name}"))
-                print(f"[Activity] Loaded plugin (via backend prefix): {name}")
+                mod = importlib.import_module(f"activities.{name}")
+                register_activity(mod)
+                print(f"[Activity] Loaded plugin (via fallback activities): {name}")
             except Exception as e2:
-                print(f"[Activity] Failed to load plugin {name}: {e} | {e2}")
+                try:
+                    mod = importlib.import_module(f"backend.activities.{name}")
+                    register_activity(mod)
+                    print(f"[Activity] Loaded plugin (via fallback backend.activities): {name}")
+                except Exception as e3:
+                    print(f"[Activity] Failed to load plugin {name}: {e} | {e2} | {e3}")
 
 load_activities()
+

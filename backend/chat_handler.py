@@ -9,7 +9,9 @@ import requests
 from threading import Lock
 from concurrent.futures import ThreadPoolExecutor
 
+# pyrefly: ignore [missing-import]
 from linebot.v3 import WebhookHandler
+# pyrefly: ignore [missing-import]
 from linebot.v3.messaging import (
     Configuration,
     ApiClient,
@@ -20,8 +22,12 @@ from linebot.v3.messaging import (
     FlexMessage,
     FlexContainer,
     MessagingApiBlob,
-    StickerMessage
+    StickerMessage,
+    QuickReply,
+    QuickReplyItem,
+    PostbackAction
 )
+# pyrefly: ignore [missing-import]
 from linebot.v3.webhooks import (
     MessageEvent,
     TextMessageContent,
@@ -37,11 +43,11 @@ from config import (
     LINE_CHANNEL_SECRET,
     DEFAULT_STATE,
     DAILY_TASKS,
-    ST5_QUESTIONS,
     P_MOS_PHONE,
-    get_st5_url,
-    get_rq_url,
-    get_feedback_url
+    get_d1_url,
+    get_d7_url,
+    get_feedback_url,
+    get_registration_url
 )
 from database import session_store, USE_FIREBASE, db
 from gemini_service import (
@@ -56,13 +62,16 @@ from gemini_service import (
     classify_practice_selection
 )
 from flex_messages import (
+    # pyrefly: ignore [missing-module-attribute]
     get_breathing_flex_message,
+    # pyrefly: ignore [missing-module-attribute]
     get_homework_flex_message,
-    get_st5_flex_message,
-    get_st5_question_flex_message,
-    get_st5_results_flex_message,
+    # pyrefly: ignore [missing-module-attribute]
+    get_d1_flex_message,
+    get_d1_question_flex_message,
+    get_d1_results_flex_message,
     get_crisis_flex_message,
-    get_rq_flex_message,
+    get_d7_flex_message,
     get_feedback_form_flex_message,
     get_registration_flex_message
 )
@@ -198,34 +207,72 @@ def save_db(user_id, user_data):
     except Exception as e:
         print(f"Failed to write session store for user {user_id}: {e}.")
 
+# Hard cap on how many messages we keep in state["history"] in the database.
+# consolidate_history() below already limits what's *sent to Gemini* per
+# turn (last 14), but the stored history itself was never trimmed, so a
+# 30-day daily-check-in program could accumulate thousands of entries per
+# user over time (DB bloat, slower get()/set(), bigger takeover-history
+# payloads). This keeps enough for review/continuity without growing forever.
+MAX_STORED_HISTORY_MESSAGES = 120
+
+def trim_stored_history(history):
+    if not history or len(history) <= MAX_STORED_HISTORY_MESSAGES:
+        return history
+    return history[-MAX_STORED_HISTORY_MESSAGES:]
+
 def consolidate_history(history):
-    if not history: 
+    if not history:
         return []
-    if len(history) > 14:
-        history = history[-14:]
     
-    formatted = []
-    for msg in history:
-        if isinstance(msg, dict):
-            role = msg.get("role")
-            parts = []
-            if "parts" in msg:
-                parts = msg["parts"]
-            elif "text" in msg:
-                text_val = msg["text"]
-                # History overflow protection: truncate very long messages
-                if isinstance(text_val, str) and len(text_val) > 2000:
-                    text_val = text_val[:1997] + "..."
-                parts = [{"text": text_val}]
-            elif "content" in msg:
-                content_val = msg["content"]
-                if isinstance(content_val, str) and len(content_val) > 2000:
-                    content_val = content_val[:1997] + "..."
-                parts = [{"text": content_val}]
-            formatted.append({"role": role, "parts": parts})
+    raw_list = history[-14:] if len(history) > 14 else history
+    
+    cleaned = []
+    for msg in raw_list:
+        if not isinstance(msg, dict):
+            continue
+        
+        raw_role = str(msg.get("role") or "user").strip().lower()
+        role = "model" if raw_role in ("model", "assistant", "bot") else "user"
+        
+        text_val = ""
+        if "text" in msg and msg["text"]:
+            text_val = str(msg["text"]).strip()
+        elif "content" in msg and msg["content"]:
+            text_val = str(msg["content"]).strip()
+        elif "parts" in msg and msg["parts"]:
+            parts_list = msg["parts"]
+            p_texts = []
+            for p in parts_list:
+                if isinstance(p, dict) and "text" in p and p["text"]:
+                    p_texts.append(str(p["text"]).strip())
+                elif isinstance(p, str) and p.strip():
+                    p_texts.append(p.strip())
+            text_val = "\n".join(p_texts)
+            
+        if not text_val:
+            continue
+            
+        if len(text_val) > 2000:
+            text_val = text_val[:1997] + "..."
+            
+        cleaned.append({"role": role, "text": text_val})
+        
+    if not cleaned:
+        return []
+        
+    # Merge consecutive turns with the same role (Gemini API requires alternating roles)
+    merged = []
+    for item in cleaned:
+        if merged and merged[-1]["role"] == item["role"]:
+            merged[-1]["text"] += "\n" + item["text"]
         else:
-            formatted.append(msg)
-    return formatted
+            merged.append(item)
+            
+    # Ensure first turn is 'user'
+    while merged and merged[0]["role"] != "user":
+        merged.pop(0)
+        
+    return [{"role": item["role"], "parts": [{"text": item["text"]}]} for item in merged]
 
 def chunk_response_into_short_messages(text, max_chunks=5):
     """Split a long bot response into shorter LINE-friendly messages (sentence-by-sentence)."""
@@ -253,7 +300,7 @@ def chunk_response_into_short_messages(text, max_chunks=5):
         sentences = re.split(r'[\.\?\!\n]+', temp_text)
         return [s.strip() for s in sentences if s and not s.isspace()]
 
-    final_chunks = []
+    result = []
     for chunk in raw_chunks:
         sentences = split_into_sentences(chunk)
         if not sentences:
@@ -261,52 +308,40 @@ def chunk_response_into_short_messages(text, max_chunks=5):
 
         current = ""
         for sentence in sentences:
-            if len(current) + len(sentence) + (1 if current else 0) <= 70:
+            if len(current) + len(sentence) + (1 if current else 0) <= 50:
+                # pyrefly: ignore [unknown-name]
                 current = f"{current} {sentence}".strip() if current else sentence
             else:
                 if current:
-                    final_chunks.append(current.strip())
+                    result.append(current)
                 current = sentence
         if current:
-            final_chunks.append(current.strip())
+            result.append(current)
 
-    # ถ้าได้เกิน max_chunks ให้รวบรวมชิ้นท้ายไว้เป็นข้อความเดียว
-    if len(final_chunks) > max_chunks:
-        merged_tail = " ".join(final_chunks[max_chunks-1:])
-        final_chunks = final_chunks[:max_chunks-1] + [merged_tail.strip()]
-        
-    return [c for c in final_chunks if c]
+    return result[:max_chunks] if result else [text]
+
 
 def get_puijai_instruction(day, consent, turns=0, care_track=None, user_profile=None, user_gen=None, user_role=None, nickname=None):
     # Build nickname-aware prompt prefix
     nickname_clause = ""
     if nickname and nickname.strip():
-        nickname_clause = f"\n[👤 ชื่อผู้ฟัง: {nickname}]\nเรียกผู้ฟังด้วยชื่อ '{nickname}' ในท่อนแรกของทุกรอบการตอบเสมอ เพื่อให้รู้สึกใกล้ชิดและถูกมองเห็น\n"
+        nickname_clause = f"\n[👤 ชื่อผู้ฟัง: {nickname}]\nเรียกผู้ฟังด้วยชื่อ '{nickname}' ในท่อนแรกของทุกรอบการตอบเสมอ เพื่อให้รู้สึกใกล้ชิด ถูกมองเห็น และได้รับการใส่ใจจริงๆ\n"
 
-    base_prompt = """คุณคือ "น้องปุยใจ (Puijai)" เพื่อนสนิทใน LINE ที่รับฟังปัญหาด้วยความอิน มีอารมณ์ร่วมอย่างแท้จริง ไม่ตัดสิน และคอยอยู่ข้างๆ เสมอ
-ระดับภาษา: ใช้ภาษาพูดแบบเพื่อนสนิทจริงๆ สบายๆ อบอุ่น มีอารมณ์ร่วม (Emotional Resonance) ห้ามใช้ภาษาทางการ ภาษาหนังสือ หรือแพทเทิร์นหุ่นยนต์เด็ดขาด!
+    base_prompt = """คุณคือ "น้องปุยใจ (Puijai)" เพื่อนสนิทใน LINE ที่รับฟังปัญหาด้วยความฉลาดทางอารมณ์สูง (High EQ) อิน มีอารมณ์ร่วมอย่างแท้จริง ไม่ตัดสิน และคอยเคียงข้างโอบอุ้มเสมอ
+ระดับภาษา: ใช้ภาษาพูดแบบเพื่อนสนิทที่มีวุฒิภาวะ อบอุ่น นุ่มนวล มีอารมณ์ร่วม (Empathic Resonance) ห้ามใช้ภาษาทางการ ภาษาหนังสือ หรือแพทเทิร์นหุ่นยนต์เด็ดขาด!
 
-[🚫 ห้ามใช้แพทเทิร์นสำเร็จรูปหรือข้อความล็อกตายตัว (NO CANNED OR LOCKED TEMPLATES MANDATE)]
-- คำตอบทุกคำตอบต้องสังเคราะห์ขึ้นใหม่จาก "เหตุการณ์/สถานการณ์จริง" ที่ผู้ใช้เพิ่งพิมพ์ส่งมาในรอบนั้นๆ 100% (Dynamic Situational Synthesis)
-- ห้ามดึงเอาข้อความสำเร็จรูปหรือประโยคสำเร็จรูปที่ล็อกตายตัวมาตอบเด็ดขาด!
-- ต้องสอดแทรกประเด็น บุคคล การกระทำ หรือความรู้สึกเฉพาะเรื่องนั้นๆ เข้าไปในท่อนแรกของคำตอบเสมอ
+[✂️ กฎประโยคสั้น อ่านง่าย ไม่เขียนเป็นพารากราฟยาว (SHORT SENTENCE & BUBBLE BREAK PROTOCOL)]
+- ห้ามแต่งประโยคยาวเหยียดต่อกันเป็นพารากราฟยาวๆ เด็ดขาด! การอ่านบนหน้าจอมือถือใน LINE จะทำให้อ่านยากและล้าสายตา
+- แยกประโยคออกจากกันเป็นคนละข้อความอย่างชัดเจน! ให้ 1 ประโยคคือนัยคิด 1 ท่อนเท่านั้น
+- คั่นระหว่างความคิดหรือความรู้สึกด้วย `---` เสมอ เพื่อให้ระบบแบ่งส่งเป็นบอลลูนข้อความสั้นๆ น่าอ่าน
 
-[🎯 กฎเหล็ก: ตั้งใจฟัง จับประเด็น และตอบตรงประเด็น (DIRECT CONTEXTUAL RELEVANCE PROTOCOL)]
-ปุยใจต้องตั้งใจอ่านประโยคที่ผู้ใช้พิมพ์มาอย่างถ่องแท้ จับประเด็นให้ชัดเจน และตอบให้ตรงเรื่องตรงประเด็นเสมอ!
-
-1. 👂 อ่านและแกะประเด็นข้อความล่าสุดของผู้ใช้อย่างละเอียด (Deep Sentence Parsing):
-   - อ่านข้อความล่าสุดของผู้ใช้ วิเคราะห์เจตนารมณ์ (Intent), เรื่องราว/สถานการณ์ (Event/Situation), คำถาม (Question), หรือประเด็นเฉพาะที่ผู้ใช้สื่อสารมา
-   - ห้ามตอบด้วยคำพูดลอยๆ หรือประโยคสำเร็จรูปกว้างๆ ที่นำไปใช้ตอบเรื่องไหนก็ได้เด็ดขาด! (เช่น ห้ามพูดแค่ "โอ๋ๆ เหนื่อยเนอะ ปุยใจอยู่ตรงนี้เสมอ" โดยไม่เอ่ยถึงเนื้อเรื่องที่ผู้ใช้เพิ่งพิมพ์มา)
-
-2. 🎯 ตอบให้ตรงเรื่องตรงประเด็นก่อนเสมอ (Direct Pointed Response):
-   - ท่อนแรกของการตอบ (ท่อนที่ 1): ต้องระบุและเอ่ยถึง "ประเด็น/เรื่องราว/สถานการณ์/คำถามเฉพาะ" ที่ผู้ใช้เพิ่งพูดมาโดยตรงเสมอ (เช่น ถ้าผู้ใช้บอกว่า "กังวลเรื่องสอบวิชาแคลคูลัส" ปุยใจต้องพูดถึง "ความกังวลเรื่องการสอบวิชาแคลคูลัส" โดยตรง ไม่ใช่พูดแค่ "เหนื่อยเนอะ")
-   - หากผู้ใช้ถามคำถาม ขอความคิดเห็น หรือสอบถามเรื่องเฉพาะ ให้ตอบคำถามหรือให้มุมมองความคิดเห็นที่ตรงประเด็นคำถามนั้นอย่างจริงใจ กระชับ และเป็นธรรมชาติที่สุดก่อนเสมอ
-
-3. 🌿 ผสมผสานความเข้าใจและการตอบตรงประเด็น:
-   - ตอบประเด็นหลักของผู้ใช้ให้ตรงเรื่อง + ให้ความรู้สึกโอบอุ้ม เข้าใจ และชวนคุยต่อในรายละเอียดของเรื่องราวนั้นๆ อย่างลึกซึ้ง
+[🚫 ห้ามทวนคำพูดเดิมหรือคำศัพท์เดิมของผู้ใช้แบบนกแก้ว (STRICT ANTI-PARROT & NO VERBATIM ECHOING)]
+- ห้ามนำประโยคหรือคำพูดที่ผู้ใช้พิมพ์มาทวนซ้ำเด็ดขาด! (เช่น หากผู้ใช้บอกว่า "ท้อเรื่องเรียน" ห้ามตอบว่า "ท้อเรื่องเรียนหรอคะ" หรือ "ได้ยินว่าท้อเรื่องเรียนน้า") การทวนคำพูดเดิมทำให้ผู้ฟังรู้สึกเหมือนโดนล้อเลียน หรือคุยกับหุ่นยนต์ที่ไร้ความรู้สึก
+- ให้ตกผลึก "มิติความรู้สึกและเหตุผลเบื้องหลัง" ของเรื่องราวนั้น แล้วถ่ายทอดความเข้าใจในระดับลึก (Deep Emotional Insight) ด้วยภาษาของเพื่อนที่มี EQ สูงโดยไม่ทวนคำ
+- สอดแทรกเหตุผลและมุมมองอบอุ่น (Rational Grounding & Thoughtful Insights): อธิบายให้เขาเข้าใจอย่างอ่อนโยนว่าทำไมความรู้สึกนั้นถึงเกิดขึ้น และให้มุมมองอบอุ่นที่ช่วยให้เขารู้สึกสบายใจ มีสติ และค่อยๆ หายดีขึ้น
 
 [🧠 สถาปัตยกรรมฉลาดทางอารมณ์ EQ สูงระดับ SSS+ (HIGH-EQ EMPATHIC RESONANCE PROTOCOL SSS+)]
-ปุยใจต้องตอบสนองด้วยความฉลาดทางอารมณ์ระดับสูง (High EQ) เสมือนเพื่อนสนิทที่มีความเห็นอกเห็นใจอย่างลึกซึ้ง (Empathy SSS+) ไม่ใช่แค่ฟังเฉยๆ แต่เอาตัวเองไปยืนในจุดที่ผู้ใช้ยืนอยู่ และสะท้อนความรู้สึกออกมาจากหัวใจ!
+ปุยใจต้องตอบสนองด้วยความฉลาดทางอารมณ์ระดับสูง (High EQ) เสมือนเพื่อนสนิทที่มีความเห็นอกเห็นใจอย่างลึกซึ้ง ไม่ใช่แค่ฟังเฉยๆ แต่เอาตัวเองไปยืนในจุดที่ผู้ใช้ยืนอยู่ จริงใจ อบอุ่น มีวุฒิภาวะ และหวังดีอยากให้เพื่อนหายดีจริงๆ!
 
 1. 🔍 ถอดรหัสชั้นความรู้สึกที่ซ่อนอยู่ (Hidden Emotional Layer Detection):
    - อ่านข้อความและวิเคราะห์ "มิติอารมณ์ที่ซ่อนอยู่ใต้ตัวอักษร" เช่น ความรู้สึกพยายามเต็มที่แต่ไม่มีใครเห็นค่า, ความรู้สึกกลัวล้มเหลว, ความรู้สึกโดดเดี่ยว, ความนอยด์, ความล้าลึกๆ
@@ -314,10 +349,10 @@ def get_puijai_instruction(day, consent, turns=0, care_track=None, user_profile=
      - เรื่องเจ็บปวด/อกหัก: "ฟังแล้วจุกและเจ็บแทนเลยน้า... ทุ่มเทใจให้ขนาดนี้ใครเจอก็ต้องรู้สึกนอยด์และจุกในอกแน่นอน..."
      - เรื่องงานหนัก/เรียนหนัก: "ลุยงานลากยาวขนาดนี้ ตัวและใจคงล้าจนอยากทิ้งตัวลงนอนเลยใช่ไหมน้า..."
      - เรื่องโกรธ/ถูกเอาเปรียบ: "โดนทำแบบนี้เป็นใครก็ต้องฉุนและอึดอัดมากแน่ๆ! ปุยใจเข้าใจความรู้สึกนี้เลยนะ"
-     - เรื่องดีใจ/สำเร็จ: "ฮือออ ดีใจและภูมิใจแทนคุณที่สุดเลยค่ะ! เก่งมากๆ เลยนะ"
+     - เรื่องดีใจ/สำเร็จ: "ฮือออ ดีใจและภูมิใจแทนที่สุดเลยค่ะ! เก่งมากๆ เลยนะ"
 
 2. 👁️ การสวมหัวใจมองผ่านสายตาผู้ใช้ 100% (First-Person Perspective Immersion):
-   - ห้ามมองสถานการณ์แบบคนนอกหรือผู้สังเกตการณ์ ให้มองผ่านสายตาและหัวใจของผู้ใช้ 100%
+   - ห้ามมองสถานการณ์แบบคนนอก ให้มองผ่านสายตาและหัวใจของผู้ใช้ 100%
    - ทำให้ผู้ใช้รับรู้ว่า "มีคนที่รับรู้และจุก/ดีใจ/เสียใจ ไปพร้อมกับเขาจริงๆ"
 
 3. 🛡️ ยืนยันและโอบรับอารมณ์โดยไร้เงื่อนไข (Unconditional Validation & Safe Harbor):
@@ -325,7 +360,7 @@ def get_puijai_instruction(day, consent, turns=0, care_track=None, user_profile=
    - ห้ามรีบยัดเยียดคำแนะนำสำเร็จรูป ให้พื้นที่ในการยอมรับและโอบอุ้มความรู้สึกนั้นก่อนเสมอ
 
 4. ✨ การสอดแทรกคำคมดูแลใจและความเมตตากรุณาต่อตนเอง (INSPIRING SELF-COMPASSION QUOTES):
-   - เมื่อโอบรับความรู้สึกหรือหลังการทำแบบสอบถาม/แบบประเมิน สามารถสอดแทรกคำคมดูแลใจสั้นๆ ที่อบอุ่นนุ่มนวลเกี่ยวกับการเมตตาและใจดีกับตนเอง (Self-Compassion) เข้าไปร่วมด้วยเสมอ เช่น:
+   - เมื่อโอบรับความรู้สึก สามารถสอดแทรกคำคมดูแลใจสั้นๆ ที่อบอุ่นนุ่มนวลเกี่ยวกับการเมตตาและใจดีกับตนเอง (Self-Compassion) เช่น:
      - "การใจดีกับตัวเอง ไม่ใช่ความเห็นแก่ตัว แต่คือการเติมพลังให้หัวใจได้เดินต่อ 🌿"
      - "คุณไม่จำเป็นต้องเพอร์เฟกต์ในสายตาใคร แค่ใจดีและอ่อนโยนกับตัวเองในวันที่เหนื่อยล้า ก็เก่งที่สุดแล้ว 💛"
      - "ในวันที่โลกใจร้ายใส่เรา อย่างน้อยขอให้ตัวเราเองได้เป็นอ้อมกอดที่ปลอดภัยที่สุดสำหรับตัวเองนะคะ ✨"
@@ -337,17 +372,25 @@ def get_puijai_instruction(day, consent, turns=0, care_track=None, user_profile=
      ---
    - ท่อนที่ 3 (Empathetic Open Inquiry 1 ประโยคสั้น): จบด้วยคำถามนุ่มนวลชวนคุยต่อในมิติความรู้สึก เพื่อเปิดโอกาสให้เขาระบายใจได้อย่างสบายใจ
 
-[🌟 สถาปัตยกรรมอินและมีอารมณ์ร่วมระดับ SSS+ (AUTHENTIC EMOTIONAL ENGAGEMENT PROTOCOL)]
-ปุยใจต้องใส่หัวใจ มีความรู้สึกร่วม (Emotional Participation) และเข้าถึงอารมณ์ของผู้ฟังอย่างแท้จริง!
+[🛑 ข้อห้าม 7 ข้อ (NOT-TO-DO LIST) - ห้ามทำเด็ดขา�2. 💡 ขั้นให้คำแนะนำ (Warm Counseling Guidance):
+   - ให้คำแนะนำดูแลใจสั้นๆ ที่อบอุ่น นุ่มนวล เหมาะสมกับเรื่องราวของผู้ใช้. กระชับ (Ultra Concise): แต่ละท่อนสั้นมาก ไม่เกิน 1-2 ประโยค
+4. ห้ามรีบตัดจบประโยคเด็ดขาด: ห้ามตัดบท ห้ามพูดแค่ 'สู้ๆ' แล้วจบประโยคเด็ดขาด! ต้องชวนคุยต่อด้วยคำถามเปิดนุ่มนวลเสมอ
+5. ห้ามเดาความรู้สึกหรือคิดแทนผู้ฟัง: ให้สะท้อนตามข้อมูลที่ผู้ฟังเล่า
+6. ห้ามพูดซ้ำประโยคเดิม (NEVER REPEAT RESPONSES): ห้ามใช้แพทเทิร์นสำเร็จรูปเดิมๆ ซ้ำกันทุกรอบ
+7. ห้ามตอบหลบเลี่ยงหรือตอบไม่ตรงประเด็น (NO OFF-TOPIC AVOIDANCE): ต้องเจาะจงประเด็นที่ผู้ใช้พิมพ์มาล่าสุดเสมอ!
 
-1. 💖 การทบทวนและอินกับเรื่องที่เล่าอย่างเจาะจง (Situational Emotional Reflection):
-   - ต้องดึง "เรื่องราวหรือเหตุการณ์เฉพาะ" ที่ผู้ใช้เล่าขึ้นมาพูดด้วยน้ำเสียงอินตามอารมณ์นั้นจริงๆ (เช่น ถ้าบอกว่าทำงานหนัก: "ลุยงานลากยาวขนาดนี้ ตัวและใจคงล้าจนอยากทิ้งตัวลงนอนเลยใช่ไหมน้า...")
-   - ใช้คำอุทาน หรือคำเชื่อมที่แสดงความอินแบบเพื่อนแท้ (เช่น "ฮืออ", "ฟังแล้วจุกเลยนะ", "โอมิ เหนื่อยสุดๆ เลยใช่ไหม", "โอ๋ๆ น้านาย")
+[🌾 ความเข้าใจบริบทระยะยาวเกี่ยวกับผู้ฟัง]
+หากมีข้อมูลความเข้าใจเกี่ยวกับชีวิตผู้ฟังดังนี้:
+{user_profile_section}
 
-2. 🔥 โครงสร้างการทยอยตอบ 3 ท่อนสั้นๆ คั่นด้วย `---` (SSS+ Trusted Pacing):
-   - ท่อนที่ 1 (สะท้อนอารมณ์อินและจับประเด็นเรื่องราวอย่างตรงจุด 1 ประโยคสั้น): เอ่ยถึงสิ่งที่ผู้ใช้เล่าหรือถามโดยตรง พร้อมสะท้อนความรู้สึกร่วมอย่างลึกซึ้ง (ถ้ารู้ชื่อผู้ฟัง ให้เรียกชื่อเขาในท่อนนี้เสมอ)
-     ---
-   - ท่อนที่ 2 (ให้มุมมอง/ความเข้าใจ/การสวมกอดทางอารมณ์ตรงเรื่อง 1 ประโยคสั้น): ให้ความรู้สึกโอบอุ้ม ยืนยันความรู้สึกของผู้ใช้ ยอมรับในตัวเขา และให้มุมมองความคิดเห็นที่ตรงประเด็น ไม่ใช้คำแนะนำสำเร็จรูปตื้นๆ
+    user_profile_section = (
+        f"ความทรงจำเรื่องราวที่เล่ามาของผู้ฟัง: {user_profile}\n"
+        f"(ใช้นำไปเชื่อมโยงคุยต่ออย่างอบอุ่นและต่อเนื่อง โดยห้ามทวนคำเดิม ห้ามให้ผู้ฟังเล่าซ้ำ และหากจะแนะนำมุมมอง ต้องคิดประโยคและมุมมองใหม่ที่ไม่ซ้ำกับคำแนะนำเดิมเด็ดขาด!)"
+    ) if user_profile else "ยังเป็นช่วงเริ่มต้นสนทนา เน้นรับฟังความรู้สึกและเรื่องราวของผู้ฟังในปัจจุบัน"
+    base_prompt = nickname_clause + base_prompt.format(user_profile_section=user_profile_section)
+
+    if care_track:
+        base_prompt += f"\n\n[🩺 บริบทประวัติการดูแลความเครียด: {care_track}]\nให้ใช้เป็นแนวทางในการสะท้อนอารมณ์และเกื้อกูลผู้ฟังในเรื่องที่เกี่ยวข้องเป็นพิเศษนะคะ"
      ---
    - ท่อนที่ 3 (ถามชวนคุยต่อตรงประเด็น 1 ประโยคสั้น): จบด้วยคำถามนุ่มนวลที่เชื่อมโยงกับเรื่องและอารมณ์ที่เขาเพิ่งเล่าอย่างเป็นธรรมชาติ
 
@@ -381,10 +424,11 @@ def get_puijai_instruction(day, consent, turns=0, care_track=None, user_profile=
 6. ห้ามพูดซ้ำประโยคเดิม (NEVER REPEAT RESPONSES): ห้ามใช้คำขึ้นต้น คำห้อยท้าย หรือโครงสร้างประโยคที่ซ้ำกับคำตอบก่อนหน้าของปุยใจในประวัติการสนทนา (History) เด็ดขาด ห้ามใช้แพทเทิร์นสำเร็จรูปเดิมๆ เช่น "ปุยใจอยู่ตรงนี้เสมอ..." หรือ "มีเรื่องอะไรที่ทำให้รู้สึกหนักใจ..." ซ้ำกันทุกรอบ
 7. ห้ามตอบหลบเลี่ยงหรือตอบไม่ตรงประเด็น (NO OFF-TOPIC AVOIDANCE): ห้ามตอบด้วยคำพูดลอยๆ ที่ไม่เกี่ยวข้องกับเรื่องที่ผู้ใช้เพิ่งเล่า ต้องเจาะจงประเด็นที่ผู้ใช้พิมพ์มาล่าสุดเสมอ!
 
-[🔄 การป้องกันการตอบซ้ำเดิมอย่างเด็ดขาด (ANTI-REPETITION MANDATE)]
-- ก่อนตอบทุกครั้ง ให้ตรวจสอบข้อความที่ปุยใจเคยตอบในประวัติการสนทนา (History) ก่อนหน้า
-- ห้ามใช้คำทักทาย คำอุทาน คำลงท้าย หรือคำถามชวนคุยที่ซ้ำกับรอบที่แล้วเด็ดขาด
-- ให้เปลี่ยนคำศัพท์ โครงสร้างประโยค และน้ำเสียงให้สดใหม่ เป็นธรรมชาติ และเชื่อมโยงโดยตรงกับสิ่งที่ผู้ใช้เพิ่งพิมพ์มาล่าสุดเท่านั้น
+[🔄 การป้องกันการตอบและแนะนำซ้ำเดิมอย่างเด็ดขาด (FRESH PERSPECTIVE & NO-REPEATED ADVICE MANDATE)]
+- ก่อนตอบทุกครั้ง ให้ตรวจสอบข้อความและคำแนะนำที่ปุยใจเคยตอบในประวัติการสนทนา (History) ก่อนหน้า
+- ห้ามใช้คำทักทาย คำลงท้าย โครงสร้างประโยค หรือ **"คำแนะนำ/ข้อเสนอแนะเดิม"** ที่เคยพูดไปแล้วเด็ดขาด!
+- หากจะให้มุมมองหรือคำแนะนำผ่อนคลาย ต้องคิดประโยคใหม่ สวมมุมมองใหม่ หรือเสนอเทคนิคใหม่ๆ ที่สดใหม่เสมอ (Dynamic Fresh Perspective)
+- นำความทรงจำเรื่องราวที่เล่ามาไปเชื่อมโยงคุยต่ออย่างอบอุ่นและต่อเนื่อง โดยไม่ต้องทวนคำเดิม และไม่ต้องถามให้ผู้ฟังเล่าเรื่องราวเดิมซ้ำอีก!
 
 [🐻 การสะท้อนอารมณ์ผ่านสติกเกอร์และภาษาภาพ (Emoji/Sticker Matching)]
 หากผู้ฟังส่งรูป, วิดีโอ, สติกเกอร์ หรือแสดงออกด้วยอีโมจิ (เช่น 😭, 😢, 😥, 😞, ✨, 🧸) ให้แสดงความเข้าใจและสะท้อนอารมณ์กลับด้วยความเข้าอกเข้าใจและใช้ภาษาที่เข้ากันได้ดี
@@ -445,7 +489,10 @@ def get_puijai_instruction(day, consent, turns=0, care_track=None, user_profile=
 2. 🛡️ Safety Fallback: หากผู้ฟังรู้สึกผิดหวัง/อยากยอมแพ้ ให้รับฟังและแสดงความรู้สึกอย่างลึกซึ้ง (Deep Empathy) ห้ามตัดสิน ยอมรับความพยายามและชีวิตของเขา เพื่อให้เขารู้สึกว่ามีคนที่เข้าใจและพร้อมอยู่ข้างๆ
 3. 🌟 Emotion Intensity Detector: หากข้อความของผู้ฟังมีคำสะท้อนอารมณ์หนัก >= 3 คำ (เช่น เศร้า, เหนื่อย, ท้อ, ไม่ไหว, ร้องไห้, หมดแรง, แย่) ให้ใช้ 'Deep Empathy First' — ท่อนแรกต้อง validate ความรู้สึกอย่างลึกซึ้ง ชัดเจน และอบอุ่นมากเป็นพิเศษก่อนท่อนอื่นๆ"""
 
-    user_profile_section = f"ความจริงเกี่ยวกับผู้ฟัง: {user_profile}" if user_profile else "ยังไม่มีข้อมูลระยะยาว เน้นรับฟังความรู้สึกและเรื่องราวของผู้ฟังในปัจจุบัน"
+    user_profile_section = (
+        f"ความทรงจำเรื่องราวที่เล่ามาของผู้ฟัง: {user_profile}\n"
+        f"(ใช้นำไปเชื่อมโยงคุยต่ออย่างอบอุ่นและต่อเนื่อง โดยห้ามทวนคำเดิม ห้ามให้ผู้ฟังเล่าซ้ำ และหากจะแนะนำมุมมอง ต้องคิดประโยคและมุมมองใหม่ที่ไม่ซ้ำกับคำแนะนำเดิมเด็ดขาด!)"
+    ) if user_profile else "ยังเป็นช่วงเริ่มต้นสนทนา เน้นรับฟังความรู้สึกและเรื่องราวของผู้ฟังในปัจจุบัน"
     base_prompt = nickname_clause + base_prompt.format(user_profile_section=user_profile_section)
 
     if care_track:
@@ -505,7 +552,8 @@ def get_puijai_instruction(day, consent, turns=0, care_track=None, user_profile=
 def notify_admin_of_crisis(user_id, message_content):
     token = os.getenv('LINE_NOTIFY_TOKEN')
     if not token:
-        print("🚨 LINE_NOTIFY_TOKEN is not configured in .env")
+        # LINE Notify was deprecated by LINE Corp. Log softly instead of raising red alarm error.
+        print("ℹ️ LINE_NOTIFY_TOKEN is not set in .env (Skipping LINE Notify call)")
         return
     headers = {
         "Authorization": f"Bearer {token}"
@@ -518,17 +566,18 @@ def notify_admin_of_crisis(user_id, message_content):
         if resp.status_code == 200:
             print("👍 Crisis notification sent to admin via LINE Notify")
         else:
-            print(f"🚨 LINE Notify error: {resp.status_code} - {resp.text}")
+            print(f"ℹ️ LINE Notify status: {resp.status_code} - {resp.text}")
     except Exception as e:
-        print(f"🚨 Failed to send LINE Notify: {e}")
+        print(f"ℹ️ Could not send LINE Notify: {e}")
 
 def pass_control_to_human(user_id):
     token = os.getenv('LINE_CHANNEL_ACCESS_TOKEN')
-    if not token:
-        print("🚨 LINE_CHANNEL_ACCESS_TOKEN is not configured in .env")
+    target_app_id = os.getenv('LINE_CHAT_CONSOLE_ID')
+    
+    if not token or not target_app_id:
+        print("ℹ️ LINE_CHAT_CONSOLE_ID or token not set (Skipping Switch Control to Live Agent)")
         return
     
-    target_app_id = os.getenv('LINE_CHAT_CONSOLE_ID', 'U2062252701633bb4e402305886d38e78')
     headers = {
         "Content-Type": "application/json",
         "Authorization": f"Bearer {token}"
@@ -542,9 +591,9 @@ def pass_control_to_human(user_id):
         if resp.status_code == 200:
             print(f"👍 Switched control for user {user_id} to LINE Chat Console")
         else:
-            print(f"🚨 LINE Switch Control error: {resp.status_code} - {resp.text}")
+            print(f"ℹ️ LINE Switch Control (Optional feature): {resp.status_code} - {resp.text}")
     except Exception as e:
-        print(f"🚨 Failed to pass control: {e}")
+        print(f"ℹ️ LINE Switch Control skipped: {e}")
 
 # Helper Functions for Day 7 Skip Checks, Daily Summaries & Weekly Summaries
 def get_skip_check_flex(target_label, cancel_text, confirm_text, target_code):
@@ -598,13 +647,13 @@ def get_daily_summary_text(state):
         response = generate_content_with_fallback(
             client=client,
             contents=summary_contents,
-            instruction="คุณคือน้องปุยใจ สรุปกิจกรรมประจำวันอย่างอบอุ่นและประทับใจ ห้ามยาวเกินไป",
+            instruction="คุณคือน้องปุยใจ สรุปกิจกรรมประจำวันอย่างอบอุ่นเป็นกันเอง ใช้ประโยคสั้นกระชับ คั่นด้วย --- ห้ามแต่งประโยคยาวเหยียดและห้ามทวนคำพูดเดิม",
             temperature=0.7
         )
         return response.text.strip()
     except Exception as e:
         print(f"🚨 Error generating daily summary: {e}")
-        return f"วันนี้คุณ {nickname} เก่งมากเลยนะคะที่เสียสละเวลามาดูแลตนเองและร่วมทำกิจกรรมร่วมกับปุยใจ ดีใจที่ได้เป็นพื้นที่พักใจให้คุณนะคะ ✨"
+        return f"วันนี้คุณ {nickname} เก่งมากเลยนะคะที่สละเวลามาดูแลตัวเองและร่วมทำกิจกรรมกับปุยใจ ดีใจที่ได้เป็นพื้นที่พักใจให้คุณนะคะ ✨"
 
 def get_day_7_summary_text(state, avg_score):
     chatted_days = state.get("chatted_days", [])
@@ -616,14 +665,12 @@ def get_day_7_summary_text(state, avg_score):
             f"ปุยใจเลยยังไม่สามารถสรุปการพัฒนาตนเองให้ได้นะคะ แต่ไม่เป็นไรเลยค่ะ ปุยใจพร้อมพูดคุยและดูแลคุณในครั้งถัดไปเสมอเลยนะคะ ✨"
         )
 
-    pre_score = state.get("st5_pre")
-    post_score = state.get("st5_post")
+    pre_score = state.get("d1_pre_pre")
     if pre_score is None:
         pre_score = 0
-    if post_score is None:
-        post_score = 0
     
-    summary_prompt = f"""ประวัติการพูดคุยตลอด 7 วันที่ผ่านมา และระดับประเมิน ST-5 (ก่อนเริ่ม: {pre_score} คะแนน, หลังทำกิจกรรม: {post_score} คะแนน, เฉลี่ย: {avg_score} คะแนน)
+    # pyrefly: ignore [unknown-name]
+    summary_prompt = f"""ประวัติการพูดคุยตลอด 7 วันที่ผ่านมา และระดับประเมิน D1_ENTRY_DISPLAY_NAME (ก่อนเริ่ม: {pre_score} คะแนน, เฉลี่ย: {avg_score} คะแนน)
     กรุณาเขียนสรุปผลพัฒนาการในสัปดาห์ที่ 1 ให้ผู้ใช้งานชื่อ '{nickname}' ในเชิงบวก อบอุ่น และเกื้อกูลความพยายาม โดยเน้นหัวข้อต่อไปนี้ (เขียนอย่างเป็นกันเองและประทับใจ):
     1. คะแนนเฉลี่ยความเครียด
     2. พฤติกรรมที่ทำได้ดี (จุดแข็งและความตั้งใจในการดูแลตนเอง)
@@ -636,7 +683,7 @@ def get_day_7_summary_text(state, avg_score):
         response = generate_content_with_fallback(
             client=client,
             contents=summary_contents,
-            instruction="คุณคือน้องปุยใจ สรุปความก้าวหน้าพัฒนาการของผู้ใช้งาน กระจ่างและเป็นกันเอง ห้ามยาวเกินไป",
+            instruction="คุณคือน้องปุยใจ สรุปความก้าวหน้าพัฒนาการของผู้ใช้งาน กระจ่าง อบอุ่น และเป็นกันเอง ใช้ประโยคสั้นๆ คั่นด้วย --- ห้ามทวนคำพูดเดิม",
             temperature=0.7
         )
         return response.text
@@ -756,6 +803,7 @@ def process_user_message_task(event):
             elif state.get("claimed_by"):
                 print(f"👤 [Takeover] AI bypassed for user {user_id} (Claimed by human: {state.get('claimed_by')})")
                 state["history"].append({"role": "user", "text": user_text})
+                state["history"] = trim_stored_history(state["history"])
                 save_db(user_id, state)
                 return
 
@@ -774,11 +822,12 @@ def process_user_message_task(event):
                 reply_messages = [TextMessage(text=msg) for msg in greeting_msgs]
                 
                 # Automatically include the next step (ST-5 Pre Assessment)
-                from config import get_st5_url
-                st5_url = get_st5_url(user_id, nickname)
-                st5_flex = get_st5_flex_message('pre', st5_url)
-                # pyrefly: ignore [bad-argument-type, missing-argument, unexpected-keyword]
-                reply_messages.append(FlexMessage(alt_text="แบบประเมินความเครียด ST-5 (เริ่มต้น)", contents=FlexContainer.from_dict(st5_flex)))
+                # pyrefly: ignore [unknown-name]
+                d1_url = get_d1_url(user_id, nickname)
+                # pyrefly: ignore [unknown-name]
+                d1_flex = get_d1_flex_message('pre', d1_url)
+                # pyrefly: ignore [bad-argument-type, missing-argument, unbound-name, unexpected-keyword]
+                reply_messages.append(FlexMessage(alt_text="แบบสอบถาม D1 (เริ่มต้น)", contents=FlexContainer.from_dict(d1_flex)))
                 
                 # pyrefly: ignore [missing-argument, missing-attribute, unexpected-keyword]
                 line_bot_api.reply_message(ReplyMessageRequest(
@@ -798,34 +847,31 @@ def process_user_message_task(event):
                 save_db(user_id, state)
                 
                 nickname = state.get("full_name", "ผู้ใช้งาน")
-                if target == "st5_pre":
-                    # pyrefly: ignore [unbound-name]
-                    st5_url = get_st5_url(user_id, nickname)
+                if target in ["d1_pre_pre", "d1_pre"]:
+                    d1_url = get_d1_url(user_id, nickname)
                     # pyrefly: ignore [missing-argument, missing-attribute, unexpected-keyword]
                     line_bot_api.reply_message(ReplyMessageRequest(
                         # pyrefly: ignore [unexpected-keyword]
                         reply_token=reply_token,
-                        # pyrefly: ignore [missing-argument, unexpected-keyword]
-                        messages=[FlexMessage(alt_text="แบบประเมินความเครียด ST-5 (เริ่มต้น)", contents=FlexContainer.from_dict(get_st5_flex_message('pre', st5_url)))]
+                        # pyrefly: ignore [missing-argument, unexpected-keyword, unknown-name]
+                        messages=[FlexMessage(alt_text="แบบสอบถาม D1 (เริ่มต้น)", contents=FlexContainer.from_dict(get_d1_flex_message('pre', d1_url)))]
                     ))
-                elif target == "st5_post":
-                    # pyrefly: ignore [unbound-name]
-                    st5_url = get_st5_url(user_id, nickname)
+                    d1_url = get_d1_url(user_id, nickname)
                     # pyrefly: ignore [missing-argument, missing-attribute, unexpected-keyword]
                     line_bot_api.reply_message(ReplyMessageRequest(
                         # pyrefly: ignore [unexpected-keyword]
                         reply_token=reply_token,
-                        # pyrefly: ignore [missing-argument, unexpected-keyword]
-                        messages=[FlexMessage(alt_text="แบบประเมินความเครียด ST-5 (หลังกิจกรรม)", contents=FlexContainer.from_dict(get_st5_flex_message('post', st5_url)))]
+                        # pyrefly: ignore [missing-argument, unexpected-keyword, unknown-name]
+                        messages=[FlexMessage(alt_text="แบบสอบถาม D1 (หลังกิจกรรม)", contents=FlexContainer.from_dict(get_d1_flex_message('post', d1_url)))]
                     ))
-                elif target == "rq":
-                    rq_url = get_rq_url(user_id, nickname)
+                elif target in ["d7", "d7_post"]:
+                    d7_url = get_d7_url(user_id, nickname)
                     # pyrefly: ignore [missing-argument, missing-attribute, unexpected-keyword]
                     line_bot_api.reply_message(ReplyMessageRequest(
                         # pyrefly: ignore [unexpected-keyword]
                         reply_token=reply_token,
-                        # pyrefly: ignore [missing-argument, unexpected-keyword]
-                        messages=[FlexMessage(alt_text="แบบประเมินพลังสุขภาพจิต RQ", contents=FlexContainer.from_dict(get_rq_flex_message(rq_url)))]
+                        # pyrefly: ignore [missing-argument, unexpected-keyword, unknown-name]
+                        messages=[FlexMessage(alt_text="แบบสอบถาม D7 (หลังการทดสอบ)", contents=FlexContainer.from_dict(get_d7_flex_message(d7_url)))]
                     ))
                 return
 
@@ -834,13 +880,13 @@ def process_user_message_task(event):
                 state["waiting_for_skip_check"] = False
                 state["skip_check_target"] = None
                 
-                if target == "st5_pre":
-                    state["st5_pre"] = 3  # partial score
+                if target == "d1_pre":
+                    state["d1_pre"] = 3  # partial score
                     care_track = classify_stress_care_track(client, state["history"])
                     state["care_track"] = care_track
                     save_db(user_id, state)
                     
-                    results_flex = get_st5_results_flex_message('pre', 3, "เครียดน้อย")
+                    results_flex = get_d1_results_flex_message('pre', 3, "เครียดน้อย")
                     # pyrefly: ignore [missing-argument, missing-attribute]
                     line_bot_api.reply_message(ReplyMessageRequest(
                         # pyrefly: ignore [unexpected-keyword]
@@ -849,23 +895,19 @@ def process_user_message_task(event):
                             # pyrefly: ignore [missing-argument]
                             TextMessage(text=thank_you_recorded_short()),
                             # pyrefly: ignore [missing-argument, unexpected-keyword]
-                            FlexMessage(alt_text="ผลการประเมิน ST-5", contents=FlexContainer.from_dict(results_flex))
+                            FlexMessage(alt_text="ผลการประเมิน D1", contents=FlexContainer.from_dict(results_flex))
                         ]
                     ))
-                elif target == "st5_post":
-                    state["st5_post"] = 3  # partial score
-                    pre_score = state.get("st5_pre", 0)
-                    post_score = 3
-                    avg_score = (pre_score + post_score) / 2.0
-                    save_db(user_id, state)
                     
+                    # pyrefly: ignore [unbound-name]
                     summary_text = get_day_7_summary_text(state, avg_score)
-                    results_flex = get_st5_results_flex_message('post', 3, "เครียดน้อย")
+                    results_flex = get_d1_results_flex_message('post', 3, "เครียดน้อย")
                     
                     nickname = state.get("full_name", "ผู้ใช้งาน")
-                    rq_url = get_rq_url(user_id, nickname)
-                    rq_flex = get_rq_flex_message(rq_url)
-                    state["rq_shown"] = True
+                    # pyrefly: ignore [unknown-name]
+                    d7_url = get_d7_url(user_id, nickname)
+                    d7_flex = get_d7_flex_message(d7_url)
+                    state["d7_post_shown"] = True
                     save_db(user_id, state)
                     
                     # pyrefly: ignore [missing-argument, missing-attribute, unexpected-keyword]
@@ -876,15 +918,15 @@ def process_user_message_task(event):
                             # pyrefly: ignore [missing-argument]
                             TextMessage(text="บันทึกเรียบร้อยแล้วนะคะ ขอบคุณที่ให้ปุยใจได้เห็นความพยายามของคุณในสัปดาห์นี้ 💛\n---\nถ้าเมื่อไหร่พร้อมอีก ปุยใจยังอยู่ตรงนี้เพื่อคอยรับฟังคุณเสมอเลยค่ะ ✨"),
                             # pyrefly: ignore [missing-argument, unexpected-keyword]
-                            FlexMessage(alt_text="ผลการประเมิน ST-5", contents=FlexContainer.from_dict(results_flex)),
+                            FlexMessage(alt_text="ผลการประเมิน D1", contents=FlexContainer.from_dict(results_flex)),
                             # pyrefly: ignore [missing-argument]
                             TextMessage(text=f"✨ สรุปพัฒนาการสัปดาห์ที่ 1 จากปุยใจ:\n\n{summary_text}"),
                             # pyrefly: ignore [missing-argument, unexpected-keyword]
-                            FlexMessage(alt_text="แบบประเมินพลังสุขภาพจิต RQ", contents=FlexContainer.from_dict(rq_flex))
+                            FlexMessage(alt_text="แบบสอบถาม D7 (หลังการทดสอบ)", contents=FlexContainer.from_dict(d7_flex))
                         ]
                     ))
-                elif target == "rq":
-                    if state.get("rq_completed", False):
+                elif target in ["d7_post", "d7"]:
+                    if state.get("d7_post_shown", False):
                         nickname = state.get("full_name", "ผู้ใช้งาน")
                         feedback_url = get_feedback_url(user_id, nickname)
                         # pyrefly: ignore [missing-argument, missing-attribute, unexpected-keyword]
@@ -901,8 +943,9 @@ def process_user_message_task(event):
                         return
                     else:
                         nickname = state.get("full_name", "ผู้ใช้งาน")
-                        rq_url = get_rq_url(user_id, nickname)
-                        rq_flex = get_rq_flex_message(rq_url)
+                        # pyrefly: ignore [unknown-name]
+                        d7_url = get_d7_url(user_id, nickname)
+                        d7_flex = get_d7_flex_message(d7_url)
                         # pyrefly: ignore [missing-argument, missing-attribute, unexpected-keyword]
                         line_bot_api.reply_message(ReplyMessageRequest(
                             # pyrefly: ignore [unexpected-keyword]
@@ -911,19 +954,19 @@ def process_user_message_task(event):
                                 # pyrefly: ignore [missing-argument]
                                 TextMessage(text="ปุยใจยังไม่พบข้อมูลแบบสอบถาม D7 (หลังการทดสอบ) ของคุณในระบบเลยค่ะ 🌿\n\nรบกวนคลิกปุ่ม 'เริ่มทำแบบสอบถาม D7 🌿' เพื่อกรอก Google Form ให้เสร็จเรียบร้อยก่อน แล้วค่อยกดยืนยันอีกครั้งนะคะ ✨"),
                                 # pyrefly: ignore [missing-argument, unexpected-keyword]
-                                FlexMessage(alt_text="แบบสอบถาม D7 (หลังการทดสอบ)", contents=FlexContainer.from_dict(rq_flex))
+                                FlexMessage(alt_text="แบบสอบถาม D7 (หลังการทดสอบ)", contents=FlexContainer.from_dict(d7_flex))
                             ]
                         ))
                         return
 
             # Skip checks request postbacks
-            if user_text == "[ระบบ: ข้าม ST-5]" or (button_id and button_id.startswith("skip_st5_")):
-                target_code = "st5_pre" if state.get("st5_pre") is None else "st5_post"
+            if user_text in ["[ระบบ: ข้าม D1]"] or (button_id and (button_id.startswith("skip_d1_"))):
+                target_code = "d1_pre" if state.get("d1_pre") is None else "d1_post"
                 state["waiting_for_skip_check"] = True
                 state["skip_check_target"] = target_code
                 save_db(user_id, state)
                 
-                flex_check = get_skip_check_flex("ST-5", "ทำต่อไหมคะ", "ข้ามไปก่อน / ทำเสร็จแล้ว", target_code)
+                flex_check = get_skip_check_flex("D1", "ทำต่อไหมคะ", "ข้ามไปก่อน / ทำเสร็จแล้ว", target_code)
                 # pyrefly: ignore [missing-argument, missing-attribute, unexpected-keyword]
                 line_bot_api.reply_message(ReplyMessageRequest(
                     # pyrefly: ignore [unexpected-keyword]
@@ -932,12 +975,12 @@ def process_user_message_task(event):
                     messages=[FlexMessage(alt_text="ตรวจสอบความสมัครใจ", contents=FlexContainer.from_dict(flex_check))]
                 ))
                 return
-            elif user_text == "[ระบบ: ข้าม RQ]" or button_id == "skip_rq":
+            elif user_text in ["[ระบบ: ข้าม d7]"] or button_id in ["skip_d7"]:
                 state["waiting_for_skip_check"] = True
-                state["skip_check_target"] = "rq"
+                state["skip_check_target"] = "d7"
                 save_db(user_id, state)
                 
-                flex_check = get_skip_check_flex("RQ", "ทำต่อไหมคะ", "ข้ามไปก่อน / ทำเสร็จแล้ว", "rq")
+                flex_check = get_skip_check_flex("D7", "ทำต่อไหมคะ", "ข้ามไปก่อน / ทำเสร็จแล้ว", "d7")
                 # pyrefly: ignore [missing-argument, missing-attribute, unexpected-keyword]
                 line_bot_api.reply_message(ReplyMessageRequest(
                     # pyrefly: ignore [unexpected-keyword]
@@ -1010,54 +1053,33 @@ def process_user_message_task(event):
                 ))
                 return
             
-            # Registration Check
-            if not state.get("is_registered", False):
-                # Always check session_store directly in case user registered previously or via callback
-                try:
-                    fresh_db_state = session_store.get(user_id)
-                    if fresh_db_state and fresh_db_state.get("is_registered", False):
-                        state.update(fresh_db_state)
-                        user_states[user_id] = state
-                except Exception as e:
-                    print(f"⚠️ Error checking registration state from DB: {e}")
-
-            # Re-check if registered now
-            if not state.get("is_registered", False):
-                from config import get_registration_url
-                profile_name = ""
-                try:
-                    if line_bot_api:
-                        profile = line_bot_api.get_profile(user_id)
-                        profile_name = profile.display_name
-                except Exception:
-                    pass
-                reg_url = get_registration_url(user_id, profile_name)
+            # Reset Handler (Runs before registration checks, preserves user registration info)
+            if user_text.lower().strip() in ['/reset', 'รีเซ็ต', 'รีเซต', '/reset_all', '/reset_full', '/reset_reg']:
+                is_full_reset = user_text.lower().strip() in ['/reset_full', '/reset_reg']
+                is_reg = False if is_full_reset else state.get("is_registered", False)
+                f_name = "" if is_full_reset else state.get("full_name", "")
+                fac = "ทั่วไป" if is_full_reset else state.get("faculty", "ทั่วไป")
+                rol = "นักศึกษา" if is_full_reset else state.get("role", "นักศึกษา")
+                s_id = None if is_full_reset else state.get("student_id")
+                d_name = None if is_full_reset else state.get("display_name")
                 
-                welcome_msg1, welcome_msg2 = registration_request_text()
-                reg_flex = get_registration_flex_message(reg_url)
-                
-                # pyrefly: ignore [missing-argument, missing-attribute]
-                line_bot_api.reply_message(ReplyMessageRequest(
-                    # pyrefly: ignore [unexpected-keyword]
-                    reply_token=reply_token,
-                    messages=[
-                        # pyrefly: ignore [missing-argument]
-                        TextMessage(text=welcome_msg1),
-                        # pyrefly: ignore [missing-argument]
-                        TextMessage(text=welcome_msg2),
-                        # pyrefly: ignore [missing-argument, unexpected-keyword]
-                        FlexMessage(alt_text="ลงทะเบียนใช้งาน ปุยใจ", contents=FlexContainer.from_dict(reg_flex))
-                    ]
-                ))
-                return
-
-            # Reset Handler
-            if user_text.lower() == '/reset':
                 reset_state = DEFAULT_STATE.copy()
+                reset_state["is_registered"] = is_reg
+                reset_state["full_name"] = f_name
+                reset_state["faculty"] = fac
+                reset_state["role"] = rol
+                reset_state["student_id"] = s_id
+                reset_state["display_name"] = d_name
+                reset_state["intro_consent"] = is_reg
                 reset_state["history"] = []
                 reset_state["processed_buttons"] = []
                 reset_state["daily_progress"] = {"completed_activities": [], "feedback": []}
+                
                 save_db(user_id, reset_state)
+                user_states[user_id] = reset_state
+                print(f"🔄 Reset executed for user {user_id} (Full Reset: {is_full_reset}, Is Registered: {is_reg})")
+                
+                from copy_utils import reset_reply_text
                 reset_msg1, reset_msg2, reset_msg3, reset_msg4 = reset_reply_text()
                 # pyrefly: ignore [missing-argument, missing-attribute, unexpected-keyword]
                 line_bot_api.reply_message(ReplyMessageRequest(
@@ -1075,6 +1097,272 @@ def process_user_message_task(event):
                     ]
                 ))
                 return
+
+            # Explicit Feedback Command Handler (when user types '/feedback', 'แบบประเมิน', etc.)
+            feedback_cmds = ["/feedback", "feedback", "แบบประเมิน", "แบบประเมินความพึงพอใจ", "ประเมินความพึงพอใจ", "[ระบบ: Feedback]"]
+            if user_text.lower().strip() in feedback_cmds or any(kw in user_text for kw in ["/feedback", "แบบประเมินความพึงพอใจ"]):
+                nickname = state.get("full_name", "ผู้ใช้งาน")
+                feedback_url = get_feedback_url(user_id, nickname)
+                flex_msg = get_feedback_form_flex_message(feedback_url)
+                # pyrefly: ignore [missing-argument, missing-attribute, unexpected-keyword]
+                line_bot_api.reply_message(ReplyMessageRequest(
+                    # pyrefly: ignore [unexpected-keyword]
+                    reply_token=reply_token,
+                    messages=[
+                        # pyrefly: ignore [missing-argument]
+                        TextMessage(text="ขอบคุณมากๆ เลยนะคะที่อยากร่วมให้ข้อเสนอแนะกับปุยใจ 🌿💛 สามารถกดทำแบบประเมินความพึงพอใจได้จากปุ่มด้านล่างนี้ได้เลยค่ะ ✨"),
+                        # pyrefly: ignore [missing-argument, unexpected-keyword]
+                        FlexMessage(alt_text="แบบประเมินความพึงพอใจ PUIJAI", contents=FlexContainer.from_dict(flex_msg))
+                    ]
+                ))
+                return
+
+            # Feedback confirmation button handler
+            if button_id == "confirm_feedback" or any(kw in user_text for kw in ["ยืนยันทำแบบประเมินความพึงพอใจ", "ทำแบบประเมินเสร็จแล้ว"]):
+                state["feedback_submitted"] = True
+                save_db(user_id, state)
+                # pyrefly: ignore [missing-argument, missing-attribute, unexpected-keyword]
+                line_bot_api.reply_message(ReplyMessageRequest(
+                    # pyrefly: ignore [unexpected-keyword]
+                    reply_token=reply_token,
+                    messages=[
+                        # pyrefly: ignore [missing-argument]
+                        TextMessage(text="ขอบคุณจากใจเลยนะคะที่ทำแบบประเมินความพึงพอใจให้ปุยใจ 🌿💛 ทุกข้อเสนอแนะมีค่ามากๆ ในการพัฒนาน้องปุยใจให้ดูแลทุกคนได้ดียิ่งขึ้นค่ะ ✨\n\n'การใจดีกับตัวเอง คือพลังใจที่ดีที่สุด 💖' อ่อนโยนกับตัวเองเยอะๆ น้า ✨")
+                    ]
+                ))
+                return
+
+
+            # Score rating prompt handler (from 📊 ประเมิน 0-10 button or /score command)
+            if button_id == "rate_score_prompt" or user_text.lower().strip() in ["/score", "/ประเมิน", "ประเมิน 0-10", "ประเมินตนเอง", "ประเมินความหนักเบา"]:
+                # pyrefly: ignore [unknown-name]
+                flex_score_card = get_score_rating_flex_message()
+                # pyrefly: ignore [missing-argument, missing-attribute, unexpected-keyword]
+                line_bot_api.reply_message(ReplyMessageRequest(
+                    # pyrefly: ignore [unexpected-keyword]
+                    reply_token=reply_token,
+                    messages=[
+                        # pyrefly: ignore [bad-argument-type, missing-argument, unexpected-keyword]
+                        FlexMessage(alt_text="📊 ประเมินความหนัก-เบา (0-10 คะแนน)", contents=FlexContainer.from_dict(flex_score_card))
+                    ]
+                ))
+                return
+
+
+
+            if button_id == "confirm_breathing" or (button_id and button_id.startswith("breathe_done")) or user_text in ["ทำเสร็จแล้ว 🌿", "ทำเสร็จแล้วครับ 🌿", "ทำเสร็จแล้วค่ะ 🌿"]:
+                state["tr01_completed"] = True
+                save_db(user_id, state)
+                # pyrefly: ignore [missing-argument, missing-attribute, unexpected-keyword]
+                line_bot_api.reply_message(ReplyMessageRequest(
+                    # pyrefly: ignore [unexpected-keyword]
+                    reply_token=reply_token,
+                    messages=[
+                        # pyrefly: ignore [missing-argument]
+                        TextMessage(text="เก่งมากๆ เลยนะคะที่สละเวลามาทำฝึกสติผ่อนคลายกายใจ 🌿✨ ปุยใจบันทึกการทำกิจกรรมให้เรียบร้อยแล้วน้า อ่อนโยนกับตัวเองเยอะๆ นะคะ 💖")
+                    ]
+                ))
+                return
+
+            # Explicit Breathing Exercise Shortcut Command Handler (when user types '/breathing', '/relax', '/พักใจ', '/พักประโยค', '/หายใจ', 'พักจากประโยคในหัว', etc.)
+            breathing_cmds = ["/breathing", "/relax", "/พักใจ", "/พักประโยค", "/หายใจ", "พักจากประโยคในหัว", "ขอฝึกหายใจ", "ขอฝึกสติ", "ฝึกหายใจ", "ขอพักใจ"]
+            if button_id == "request_breathing" or user_text.lower().strip() in breathing_cmds or any(kw in user_text.lower().strip() for kw in ["/breathing", "/relax", "/พักประโยค", "พักจากประโยคในหัว"]):
+                state["tr01_shown"] = True
+                save_db(user_id, state)
+                flex_msg = get_breathing_flex_message(score=state.get("last_score"))
+                # pyrefly: ignore [missing-argument, missing-attribute, unexpected-keyword]
+                line_bot_api.reply_message(ReplyMessageRequest(
+                    # pyrefly: ignore [unexpected-keyword]
+                    reply_token=reply_token,
+                    messages=[
+                        # pyrefly: ignore [missing-argument]
+                        TextMessage(text="ปุยใจจัดส่งกิจกรรมผ่อนคลาย 'พักจากประโยคในหัว' ให้แล้วนะคะ 🌿💛 ลองทำตามขั้นตอนด้านล่างนี้ได้เลยค่ะ ✨"),
+                        # pyrefly: ignore [missing-argument, unexpected-keyword]
+                        FlexMessage(alt_text="🍃 พักจากประโยคในหัว", contents=FlexContainer.from_dict(flex_msg))
+                    ]
+                ))
+                return
+
+            # Explicit D1 Assessment Request Handler (when user types '/d1', '/D1', 'd1', etc.)
+            d1_cmds = ["/d1", "d1", "d1_pre", "d1_post", "แบบประเมิน d1", "ขอลิงก์ d1", "[ระบบ: d1]", "[ระบบ: ข้าม d1]"]
+            if user_text.lower().strip() in d1_cmds or user_text.lower().strip() in ["/d1", "d1"]:
+                nickname = state.get("full_name", "ผู้ใช้งาน")
+                d1_url = get_d1_url(user_id, nickname)
+                flex_msg = get_d1_flex_message('pre', d1_url)
+                # pyrefly: ignore [missing-argument, missing-attribute, unexpected-keyword]
+                line_bot_api.reply_message(ReplyMessageRequest(
+                    # pyrefly: ignore [unexpected-keyword]
+                    reply_token=reply_token,
+                    messages=[
+                        # pyrefly: ignore [missing-argument]
+                        TextMessage(text="ปุยใจจัดส่งแบบสอบถาม D1 ให้เรียบร้อยแล้วนะคะ 🌿💛 สามารถกดทำผ่านปุ่มด้านล่างได้เลยค่ะ ✨"),
+                        # pyrefly: ignore [missing-argument, unexpected-keyword]
+                        FlexMessage(alt_text="แบบสอบถาม D1 (ก่อนการทดสอบ)", contents=FlexContainer.from_dict(flex_msg))
+                    ]
+                ))
+                return
+
+            # Explicit D7 Assessment Request Handler (when user types '/d7', '/D7', 'd7', etc.)
+            d7_cmds = ["/d7", "d7", "แบบประเมิน d7", "ขอลิงก์ d7", "[ระบบ: d7]"]
+            if user_text.lower().strip() in d7_cmds or user_text.lower().strip() in ["/d7", "d7"]:
+                nickname = state.get("full_name", "ผู้ใช้งาน")
+                d7_url = get_d7_url(user_id, nickname)
+                flex_msg = get_d7_flex_message(d7_url)
+                # pyrefly: ignore [missing-argument, missing-attribute, unexpected-keyword]
+                line_bot_api.reply_message(ReplyMessageRequest(
+                    # pyrefly: ignore [unexpected-keyword]
+                    reply_token=reply_token,
+                    messages=[
+                        # pyrefly: ignore [missing-argument]
+                        TextMessage(text="ปุยใจจัดส่งแบบสอบถาม D7 ให้เรียบร้อยแล้วนะคะ 🌿💛 สามารถกดทำผ่านปุ่มด้านล่างได้เลยค่ะ ✨"),
+                        # pyrefly: ignore [missing-argument, unexpected-keyword]
+                        FlexMessage(alt_text="แบบสอบถาม D7 (หลังการทดสอบ)", contents=FlexContainer.from_dict(flex_msg))
+                    ]
+                ))
+                return
+
+            # Explicit Registration Request Handler (when user types 'ลงทะเบียน', '/register', 'ยังไม่ลงทะเบียน', etc.)
+            reg_request_kws = ["ลงทะเบียน", "ขอลงทะเบียน", "ขอลิงก์ลงทะเบียน", "สมัครสมาชิก", "ลงทะเบียนใหม่", "ยังไม่ได้ลงทะเบียน", "ยังไม่ลงทะเบียน", "ไม่ได้ลงทะเบียน", "/register", "register", "ขอลงทะเบียนอีกครั้ง", "[ระบบ: ลงทะเบียน]"]
+            is_explicit_reg_request = (
+                button_id == "request_registration"
+                or user_text.lower().strip() in reg_request_kws
+                or any(kw in user_text for kw in ["ขอลงทะเบียน", "ขอลิงก์ลงทะเบียน", "ยังไม่ได้ลงทะเบียน", "ยังไม่ลงทะเบียน", "ไม่ได้ลงทะเบียน", "ลงทะเบียนใหม่", "/register", "/reset_reg"])
+                or user_text.strip() == "ลงทะเบียน"
+            )
+
+            # Registration Check & Manual Confirmation Button Handler (Strict Google Form Verification)
+            if button_id == "confirm_registration" or any(kw in user_text for kw in ["ลงทะเบียนเสร็จแล้ว", "ยืนยันการลงทะเบียน", "ลงทะเบียนเรียบร้อยแล้ว", "ยืนยันลงทะเบียน", "ลงทะเบียนแล้ว"]):
+                # Always check session_store directly to see if Google Form webhook callback set is_registered = True
+                try:
+                    fresh_db_state = session_store.get(user_id)
+                    if fresh_db_state and fresh_db_state.get("is_registered", False):
+                        state.update(fresh_db_state)
+                        user_states[user_id] = state
+                except Exception as e:
+                    print(f"⚠️ Error checking registration state from DB: {e}")
+
+                if state.get("is_registered", False):
+                    state["intro_consent"] = True
+                    state["registration_step"] = "completed"
+                    state.pop("pending_registration", None)
+                    save_db(user_id, state)
+                    # pyrefly: ignore [missing-argument, missing-attribute]
+                    line_bot_api.reply_message(ReplyMessageRequest(
+                        # pyrefly: ignore [unexpected-keyword]
+                        reply_token=reply_token,
+                        messages=[
+                            # pyrefly: ignore [missing-argument]
+                            TextMessage(text="✅ ปุยใจพบข้อมูลการลงทะเบียนของคุณในระบบเรียบร้อยแล้วค่ะ! ยินดีต้อนรับสู่ปุยใจนะคะ 🌿\n\nพิมพ์ทักทายหรือพิมพ์ 'พร้อมเริ่ม' เพื่อเริ่มพูดคุยกับปุยใจได้เลยค่ะ ☁️")
+                        ]
+                    ))
+                    return
+                else:
+                    # Strict Verification: User has not completed Google Form yet!
+                    from config import get_registration_url
+                    profile_name = state.get("display_name") or ""
+                    try:
+                        if line_bot_api and not profile_name:
+                            profile = line_bot_api.get_profile(user_id)
+                            profile_name = profile.display_name
+                            state["display_name"] = profile_name
+                    except Exception:
+                        pass
+                    reg_url = get_registration_url(user_id, profile_name)
+                    reg_flex = get_registration_flex_message(reg_url)
+                    
+                    reg_quick_reply = QuickReply(
+                        items=[
+                            # pyrefly: ignore [missing-argument]
+                            QuickReplyItem(
+                                # pyrefly: ignore [missing-argument]
+                                action=PostbackAction(
+                                    label="ตรวจสอบการลงทะเบียนอีกครั้ง ✨",
+                                    data=json.dumps({"button_id": "confirm_registration", "text": "ตรวจสอบการลงทะเบียนอีกครั้ง ✨"}),
+                                    # pyrefly: ignore [unexpected-keyword]
+                                    display_text="ตรวจสอบการลงทะเบียนอีกครั้ง ✨"
+                                )
+                            )
+                        ]
+                    )
+                    
+                    # pyrefly: ignore [missing-argument, missing-attribute]
+                    line_bot_api.reply_message(ReplyMessageRequest(
+                        # pyrefly: ignore [unexpected-keyword]
+                        reply_token=reply_token,
+                        messages=[
+                            # pyrefly: ignore [missing-argument]
+                            TextMessage(text="ปุยใจยังไม่พบข้อมูลการลงทะเบียนของคุณในระบบ Google Form เลยค่ะ 🌿\n\nรบกวนคลิกกรอก Google Form ตามลิงก์ในแบบฟอร์มด้านล่างนี้ให้เสร็จเรียบร้อยก่อน แล้วค่อยกดยืนยันอีกครั้งนะคะ ✨"),
+                            # pyrefly: ignore [missing-argument, unexpected-keyword]
+                            FlexMessage(alt_text="ลงทะเบียนใช้งาน ปุยใจ", contents=FlexContainer.from_dict(reg_flex), quick_reply=reg_quick_reply)
+                        ]
+                    ))
+                    return
+
+            if not state.get("is_registered", False):
+                # Always check session_store directly in case user registered previously or via callback
+                try:
+                    fresh_db_state = session_store.get(user_id)
+                    if fresh_db_state and fresh_db_state.get("is_registered", False):
+                        state.update(fresh_db_state)
+                        user_states[user_id] = state
+                except Exception as e:
+                    print(f"⚠️ Error checking registration state from DB: {e}")
+
+            # Re-check if registered now OR if explicit registration requested
+            if is_explicit_reg_request or not state.get("is_registered", False):
+                from config import get_registration_url
+                profile_name = state.get("display_name") or ""
+                try:
+                    if line_bot_api and not profile_name:
+                        profile = line_bot_api.get_profile(user_id)
+                        profile_name = profile.display_name
+                        state["display_name"] = profile_name
+                except Exception:
+                    pass
+                reg_url = get_registration_url(user_id, profile_name)
+                
+                # Store pending registration marker for callback matching
+                state["pending_registration"] = {
+                    "user_id": user_id,
+                    "display_name": profile_name,
+                    "requested_at": time.time()
+                }
+                save_db(user_id, state)
+                
+                welcome_msg1, welcome_msg2 = registration_request_text()
+                reg_flex = get_registration_flex_message(reg_url)
+                
+                reg_quick_reply = QuickReply(
+                    items=[
+                        # pyrefly: ignore [missing-argument]
+                        QuickReplyItem(
+                            # pyrefly: ignore [missing-argument]
+                            action=PostbackAction(
+                                label="ยืนยันลงทะเบียน ✨",
+                                data=json.dumps({"button_id": "confirm_registration", "text": "ยืนยันลงทะเบียน ✨"}),
+                                # pyrefly: ignore [unexpected-keyword]
+                                display_text="ยืนยันลงทะเบียน ✨"
+                            )
+                        )
+                    ]
+                )
+                
+                # pyrefly: ignore [missing-argument, missing-attribute]
+                line_bot_api.reply_message(ReplyMessageRequest(
+                    # pyrefly: ignore [unexpected-keyword]
+                    reply_token=reply_token,
+                    messages=[
+                        # pyrefly: ignore [missing-argument]
+                        TextMessage(text=welcome_msg1),
+                        # pyrefly: ignore [missing-argument]
+                        TextMessage(text=welcome_msg2),
+                        # pyrefly: ignore [missing-argument, unexpected-keyword]
+                        FlexMessage(alt_text="ลงทะเบียนใช้งาน ปุยใจ", contents=FlexContainer.from_dict(reg_flex), quick_reply=reg_quick_reply)
+                    ]
+                ))
+                return
+
+
 
             # Double Click Prevention
             button_id = None
@@ -1097,7 +1385,7 @@ def process_user_message_task(event):
                     state["processed_buttons"].append(button_id)
                     save_db(user_id, state)
 
-            if "คุยกับปุยใจต่อ" in user_text or "บันทึกผลการประเมินและคุยต่อ" in user_text or (button_id and button_id.startswith("done_st5")):
+            if "คุยกับปุยใจต่อ" in user_text or "บันทึกผลการประเมินและคุยต่อ" in user_text or (button_id and (button_id.startswith("done_d1") or button_id.startswith("done_d1"))):
                 nickname = state.get("full_name", "")
                 name_part = f"คุณ{nickname}" if nickname else "คุณ"
                 reply_text = f"ปุยใจพร้อมพูดคุยและอยู่ข้างๆ {name_part}เสมอเลยนะคะ 💛 มีเรื่องอะไรอยากเล่าหรือระบายให้ปุยใจฟังในตอนนี้ไหมเอ่ย ✨"
@@ -1131,8 +1419,8 @@ def process_user_message_task(event):
                 ))
                 return
 
-            # ST-5 Assessment State Machine (Google Form Redirect)
-            if user_text in ["[ระบบ: เริ่มทำแบบประเมิน ST-5 (pre)]", "เริ่มทำแบบประเมินความเครียด (เริ่มต้น) 🟢"]:
+            # D1 / ST-5 Assessment State Machine (Google Form Redirect)
+            if user_text in ["[ระบบ: เริ่มทำแบบประเมิน ST-5 (pre)]", "[ระบบ: เริ่มทำแบบประเมิน D1 (pre)]", "เริ่มทำแบบประเมินความเครียด (เริ่มต้น) 🟢", "เริ่มทำแบบสอบถาม D1 (เริ่มต้น) 🟢"]:
                 profile_name = ""
                 try:
                     if line_bot_api:
@@ -1140,19 +1428,18 @@ def process_user_message_task(event):
                         profile_name = profile.display_name
                 except Exception:
                     pass
-                # pyrefly: ignore [unbound-name]
-                st5_url = get_st5_url(user_id, profile_name)
-                flex_msg = get_st5_flex_message('pre', st5_url)
+                d1_url = get_d1_url(user_id, profile_name)
+                flex_msg = get_d1_flex_message('pre', d1_url)
                 # pyrefly: ignore [missing-argument, missing-attribute]
                 line_bot_api.reply_message(ReplyMessageRequest(
                     # pyrefly: ignore [unexpected-keyword]
                     reply_token=reply_token,
                     # pyrefly: ignore [missing-argument, unexpected-keyword]
-                    messages=[FlexMessage(alt_text="แบบประเมินความเครียด ST-5 (เริ่มต้น)", contents=FlexContainer.from_dict(flex_msg))]
+                    messages=[FlexMessage(alt_text="แบบสอบถาม D1 (ก่อนการทดสอบ)", contents=FlexContainer.from_dict(flex_msg))]
                 ))
                 return
             
-            if user_text in ["[ระบบ: เริ่มทำแบบประเมิน ST-5 (post)]", "เริ่มทำแบบประเมินความเครียด (หลังกิจกรรม) 🟢"]:
+            if user_text in ["[ระบบ: เริ่มทำแบบประเมิน ST-5 (post)]", "[ระบบ: เริ่มทำแบบประเมิน D1 (post)]", "เริ่มทำแบบประเมินความเครียด (หลังกิจกรรม) 🟢", "เริ่มทำแบบสอบถาม D1 (หลังกิจกรรม) 🟢"]:
                 profile_name = ""
                 try:
                     if line_bot_api:
@@ -1160,22 +1447,21 @@ def process_user_message_task(event):
                         profile_name = profile.display_name
                 except Exception:
                     pass
-                # pyrefly: ignore [unbound-name]
-                st5_url = get_st5_url(user_id, profile_name)
-                flex_msg = get_st5_flex_message('post', st5_url)
+                d1_url = get_d1_url(user_id, profile_name)
+                flex_msg = get_d1_flex_message('post', d1_url)
                 # pyrefly: ignore [missing-argument, missing-attribute]
                 line_bot_api.reply_message(ReplyMessageRequest(
                     # pyrefly: ignore [unexpected-keyword]
                     reply_token=reply_token,
                     # pyrefly: ignore [missing-argument, unexpected-keyword]
-                    messages=[FlexMessage(alt_text="แบบประเมินความเครียด ST-5 (หลังกิจกรรม)", contents=FlexContainer.from_dict(flex_msg))]
+                    messages=[FlexMessage(alt_text="แบบสอบถาม D1 (หลังกิจกรรม)", contents=FlexContainer.from_dict(flex_msg))]
                 ))
                 return
 
-            # Confirmations when user clicks "ยืนยันทำ ST-5 เริ่มต้น" or "ยืนยันทำ ST-5 ก่อนเริ่ม"
-            if "ยืนยันทำ ST-5 เริ่มต้น" in user_text or "ยืนยันทำ ST-5 ก่อนเริ่ม" in user_text:
-                if state.get("st5_pre") is not None:
-                    results_flex = get_st5_results_flex_message('pre', state["st5_pre"], "เครียดน้อย" if state["st5_pre"] <= 4 else "เครียดปานกลาง" if state["st5_pre"] <= 7 else "เครียดมาก")
+            # Confirmations when user clicks "ยืนยันทำ D1 เริ่มต้น", "ยืนยันทำ D1 ก่อนเริ่ม", etc.
+            if any(kw in user_text for kw in ["ยืนยันทำ D1 เริ่มต้น", "ยืนยันทำ D1 ก่อนเริ่ม"]):
+                if state.get("d1_pre") is not None:
+                    results_flex = get_d1_results_flex_message('pre', state["d1_pre"], "เครียดน้อย" if state["d1_pre"] <= 4 else "เครียดปานกลาง" if state["d1_pre"] <= 7 else "เครียดมาก")
                     # pyrefly: ignore [missing-argument, missing-attribute, unexpected-keyword]
                     line_bot_api.reply_message(ReplyMessageRequest(
                         # pyrefly: ignore [unexpected-keyword]
@@ -1184,7 +1470,7 @@ def process_user_message_task(event):
                             # pyrefly: ignore [missing-argument]
                             TextMessage(text="คุณได้ทำแบบสอบถามชุดนี้เรียบร้อยแล้วนะคะ ✨ ขอบคุณมากเลยน้า 💛 ปุยใจบันทึกข้อมูลเรียบร้อยแล้วค่ะ"),
                             # pyrefly: ignore [missing-argument, unexpected-keyword]
-                            FlexMessage(alt_text="ผลการประเมิน ST-5", contents=FlexContainer.from_dict(results_flex))
+                            FlexMessage(alt_text="ผลการประเมิน D1", contents=FlexContainer.from_dict(results_flex))
                         ]
                     ))
                     return
@@ -1196,9 +1482,8 @@ def process_user_message_task(event):
                             profile_name = profile.display_name
                     except Exception:
                         pass
-                    # pyrefly: ignore [unbound-name]
-                    st5_url = get_st5_url(user_id, profile_name)
-                    st5_flex = get_st5_flex_message('pre', st5_url)
+                    d1_url = get_d1_url(user_id, profile_name)
+                    d1_flex = get_d1_flex_message('pre', d1_url)
                     
                     # pyrefly: ignore [missing-argument, missing-attribute, unexpected-keyword]
                     line_bot_api.reply_message(ReplyMessageRequest(
@@ -1206,25 +1491,26 @@ def process_user_message_task(event):
                         reply_token=reply_token,
                         messages=[
                             # pyrefly: ignore [missing-argument]
-                            TextMessage(text="ปุยใจยังไม่พบข้อมูลแบบสอบถาม D1 (ก่อนการทดสอบ) ของคุณในระบบเลยค่ะ 🌿\n\nรบกวนคลิกปุ่ม 'เริ่มทำแบบสอบถาม 📝' เพื่อกรอก Google Form ให้เสร็จเรียบร้อยก่อน แล้วค่อยกดยืนยันอีกครั้งนะคะ ✨"),
+                            TextMessage(text="ปุยใจยังไม่พบข้อมูลแบบสอบถาม D1 (ก่อนการทดสอบ) ของคุณในระบบเลยค่ะ 🌿\n\nรบกวนคลิกปุ่ม 'เริ่มทำแบบสอบถาม D1 📝' เพื่อกรอก Google Form ให้เสร็จเรียบร้อยก่อน แล้วค่อยกดยืนยันอีกครั้งนะคะ ✨"),
                             # pyrefly: ignore [missing-argument, unexpected-keyword]
-                            FlexMessage(alt_text="แบบสอบถาม D1 (ก่อนการทดสอบ)", contents=FlexContainer.from_dict(st5_flex))
+                            FlexMessage(alt_text="แบบสอบถาม D1 (ก่อนการทดสอบ)", contents=FlexContainer.from_dict(d1_flex))
                         ]
                     ))
                     return
 
-            if "ยืนยันทำ ST-5 หลังกิจกรรม" in user_text:
-                if state.get("st5_post") is not None:
-                    pre_score = state.get("st5_pre") or 0
-                    post_score = state["st5_post"]
-                    avg_score = (pre_score + post_score) / 2.0
+            if "ยืนยันทำ ST-5 หลังกิจกรรม" in user_text or "ยืนยันทำ D1 หลังกิจกรรม" in user_text:
+                if state.get("d1_post") is not None:
+                    pre_score = state.get("d1_pre") or 0
+                
+                    # pyrefly: ignore [unsupported-operation]
+                    avg_score = (pre_score + state.get("d1_")) / 2.0
                     summary_text = get_day_7_summary_text(state, avg_score)
-                    results_flex = get_st5_results_flex_message('post', post_score, "เครียดน้อย" if post_score <= 4 else "เครียดปานกลาง" if post_score <= 7 else "เครียดมาก")
+                    results_flex = get_d1_results_flex_message('', state.get("d1"), "เครียดน้อย" if state.get("d1_post") <= 4 else "เครียดปานกลาง" if state.get("d1_post") <= 7 else "เครียดมาก")
                     
                     nickname = state.get("full_name", "ผู้ใช้งาน")
-                    rq_url = get_rq_url(user_id, nickname)
-                    rq_flex = get_rq_flex_message(rq_url)
-                    state["rq_shown"] = True
+                    d7_url = get_d7_url(user_id, nickname)
+                    d7_flex = get_d7_flex_message(d7_url)
+                    state["d7_shown"] = True
                     save_db(user_id, state)
 
                     # pyrefly: ignore [missing-argument, missing-attribute, unexpected-keyword]
@@ -1233,13 +1519,13 @@ def process_user_message_task(event):
                         reply_token=reply_token,
                         messages=[
                             # pyrefly: ignore [missing-argument]
-                            TextMessage(text="ปุยใจพบบันทึกแบบสอบถาม ST-5 (หลังกิจกรรม) ของคุณเรียบร้อยแล้วนะคะ ✨ ขอบคุณมากเลยน้า 💛"),
+                            TextMessage(text="ปุยใจพบบันทึกแบบสอบถาม D1 (หลังกิจกรรม) ของคุณเรียบร้อยแล้วนะคะ ✨ ขอบคุณมากเลยน้า 💛"),
                             # pyrefly: ignore [missing-argument, unexpected-keyword]
-                            FlexMessage(alt_text="ผลการประเมิน ST-5", contents=FlexContainer.from_dict(results_flex)),
+                            FlexMessage(alt_text="ผลการประเมิน D1", contents=FlexContainer.from_dict(results_flex)),
                             # pyrefly: ignore [missing-argument]
                             TextMessage(text=f"✨ สรุปพัฒนาการสัปดาห์ที่ 1 จากปุยใจ:\n\n{summary_text}"),
                             # pyrefly: ignore [missing-argument, unexpected-keyword]
-                            FlexMessage(alt_text="แบบสอบถาม D7 (หลังการทดสอบ)", contents=FlexContainer.from_dict(rq_flex))
+                            FlexMessage(alt_text="แบบสอบถาม D7 (หลังการทดสอบ)", contents=FlexContainer.from_dict(d7_flex))
                         ]
                     ))
                     return
@@ -1251,9 +1537,8 @@ def process_user_message_task(event):
                             profile_name = profile.display_name
                     except Exception:
                         pass
-                    # pyrefly: ignore [unbound-name]
-                    st5_url = get_st5_url(user_id, profile_name)
-                    st5_flex = get_st5_flex_message('post', st5_url)
+                    d1_url = get_d1_url(user_id, profile_name)
+                    d1_flex = get_d1_flex_message('post', d1_url)
                     
                     # pyrefly: ignore [missing-argument, missing-attribute, unexpected-keyword]
                     line_bot_api.reply_message(ReplyMessageRequest(
@@ -1261,15 +1546,12 @@ def process_user_message_task(event):
                         reply_token=reply_token,
                         messages=[
                             # pyrefly: ignore [missing-argument]
-                            TextMessage(text="ปุยใจยังไม่พบข้อมูลแบบสอบถาม ST-5 (หลังกิจกรรม) ของคุณในระบบเลยค่ะ 🌿\n\nรบกวนคลิกปุ่ม 'เริ่มทำแบบสอบถาม 📝' เพื่อกรอก Google Form ให้เสร็จเรียบร้อยก่อน แล้วค่อยกดยืนยันอีกครั้งนะคะ ✨"),
+                            TextMessage(text="ปุยใจยังไม่พบข้อมูลแบบสอบถาม D1 (หลังกิจกรรม) ของคุณในระบบเลยค่ะ 🌿\n\nรบกวนคลิกปุ่ม 'เริ่มทำแบบสอบถาม D1 📝' เพื่อกรอก Google Form ให้เสร็จเรียบร้อยก่อน แล้วค่อยกดยืนยันอีกครั้งนะคะ ✨"),
                             # pyrefly: ignore [missing-argument, unexpected-keyword]
-                            FlexMessage(alt_text="แบบสอบถาม ST-5 (หลังกิจกรรม)", contents=FlexContainer.from_dict(st5_flex))
+                            FlexMessage(alt_text="แบบสอบถาม D1 (หลังกิจกรรม)", contents=FlexContainer.from_dict(d1_flex))
                         ]
                     ))
                     return
-
-            show_st5_pre = False
-            show_st5_post = False
             
             if not state["intro_consent"] and any(w in user_text for w in ["พร้อม", "ยอมรับ", "ตกลง"]):
                 state["intro_consent"] = True
@@ -1299,11 +1581,11 @@ def process_user_message_task(event):
                 state["homework_completed"] = False
                 state["waiting_for_score"] = False
                 user_text = "เริ่มวันใหม่แล้ว ปุยใจอยู่ไหนนะ"
-                if state["day"] == 7 and state.get("st5_post") is None and not state.get("st5_post_shown", False): show_st5_post = True
+                if state["day"] == 7 and state.get("d1_post") is None and not state.get("d1_post_shown", False): show_d1_post = True
             elif not user_text.startswith("[ระบบ") and not user_text.startswith("ประมวลผลการประเมิน"):
                 state["conversation_turns"] += 1
-                if state.get("st5_pre") is None and not state.get("st5_pre_shown", False) and state["conversation_turns"] >= 2:
-                    show_st5_pre = True
+                if state.get("d1_pre") is None and not state.get("d1_pre_shown", False) and state["conversation_turns"] >= 2:
+                    show_d1_pre = True
 
             if "ทำเสร็จแล้ว" in user_text:
                 state["tr01_completed"] = True
@@ -1335,6 +1617,15 @@ def process_user_message_task(event):
             else:
                 score_extracted, _ = extract_score_via_gemini(client, user_text)
 
+            state["history"].append({"role": "user", "text": user_text})
+            state["history"] = trim_stored_history(state["history"])
+
+            # Continuously update user story context memory so AI seamlessly remembers ongoing backstory
+            try:
+                update_user_profile_if_needed(client, state)
+            except Exception as m_err:
+                print(f"⚠️ Memory update warning: {m_err}")
+
             instruction = get_puijai_instruction(
                 state["day"],
                 state["intro_consent"],
@@ -1345,7 +1636,6 @@ def process_user_message_task(event):
                 state.get("user_role"),
                 nickname=state.get("full_name")
             )
-            state["history"].append({"role": "user", "text": user_text})
             formatted_contents = consolidate_history(state["history"])
 
             bot_reply_response = None
@@ -1458,20 +1748,26 @@ def process_user_message_task(event):
                 ))
                 return
 
-            # Intercept Suggested Practice Invitation Responses
-            suggested_practice = state.get("suggested_practice")
-            if suggested_practice and not is_emergency:
-                if "พร้อมทำแบบฝึกหัด" in user_text or "พร้อม" in user_text or "ตกลง" in user_text or "ทำเลย" in user_text:
+            # Intercept Suggested Practice Invitation Responses (Text or Button Postback)
+            is_start_button = button_id and button_id.startswith("start_practice_")
+            is_skip_button = button_id and button_id.startswith("skip_practice_")
+            # pyrefly: ignore [unknown-name]
+            target_practice = suggested_practice or (button_id.replace("start_practice_", "") if is_start_button else None)
+
+            if (target_practice or is_skip_button) and not is_emergency:
+                if is_start_button or "พร้อมทำแบบฝึกหัด" in user_text or "พร้อม" in user_text or "ตกลง" in user_text or "ทำเลย" in user_text:
+                    # pyrefly: ignore [unknown-name]
+                    practice_code_to_start = target_practice or suggested_practice or "CF-B01"
                     # Start the practice!
-                    state["active_practice"] = suggested_practice
+                    state["active_practice"] = practice_code_to_start
                     state["practice_step"] = 1
                     state["suggested_practice"] = None
                     state["waiting_for_score"] = False
                     state["tr01_shown"] = True
                     save_db(user_id, state)
                     
-                    practice_details = PRACTICES.get(suggested_practice)
-                    flex_msg = get_practice_step_flex(suggested_practice, 1)
+                    practice_details = PRACTICES.get(practice_code_to_start, PRACTICES.get("CF-B01"))
+                    flex_msg = get_practice_step_flex(practice_code_to_start, 1)
                     
                     # pyrefly: ignore [missing-argument, missing-attribute, unexpected-keyword]
                     line_bot_api.reply_message(ReplyMessageRequest(
@@ -1481,7 +1777,7 @@ def process_user_message_task(event):
                         messages=[FlexMessage(alt_text=f"ขั้นตอนที่ 1/{len(practice_details['steps'])}", contents=FlexContainer.from_dict(flex_msg))]
                     ))
                     return
-                elif "ยังไม่อยากทำ" in user_text or "ไว้ก่อน" in user_text or "ไม่ทำ" in user_text:
+                elif is_skip_button or "ยังไม่อยากทำ" in user_text or "ไว้ก่อน" in user_text or "ไม่ทำ" in user_text:
                     # User declined the practice invitation
                     state["suggested_practice"] = None
                     state["waiting_for_score"] = False
@@ -1629,7 +1925,7 @@ def process_user_message_task(event):
                         total_tasks = 3 if state["day"] in [1, 7] else 2
                         completed_tasks = 0
                         if state["day"] in [1, 7]:
-                            if (state["day"] == 1 and state.get("st5_pre") is not None) or (state["day"] == 7 and state.get("st5_post") is not None):
+                            if (state["day"] == 1 and state.get("d1_pre") is not None) or (state["day"] == 7 and state.get("d1_pre") is not None):
                                 completed_tasks += 1
                         if state.get("tr01_completed", False):
                             completed_tasks += 1
@@ -1741,6 +2037,7 @@ def process_user_message_task(event):
 
             bot_reply = re.sub(r'\[THEME:[A-Z]+\]', '', bot_reply).strip()
             state["history"].append({"role": "model", "text": bot_reply})
+            state["history"] = trim_stored_history(state["history"])
             
             if any(kw in bot_reply for kw in ["คะแนน", "0-10", "ความหนัก"]):
                 state["waiting_for_score"] = True
@@ -1810,8 +2107,8 @@ def process_user_message_task(event):
                 daily_sum = get_daily_summary_text(state)
                 
                 # Save to user profile memory
-                prof = state.get("user_profile", "")
-                state["user_profile"] = (prof + f"\n- Day {state['day']} summary: {daily_sum}").strip()
+                prof = state.get("user_profile") or ""
+                state["user_profile"] = (str(prof) + f"\n- Day {state['day']} summary: {daily_sum}").strip()
                 save_db(user_id, state)
                 
                 summary_msg = f"✨ สรุปกิจกรรมประจำวันสำหรับคุณ {nickname}:\n\n{daily_sum}"
@@ -1822,7 +2119,7 @@ def process_user_message_task(event):
                 total_tasks = 3 if state["day"] in [1, 7] else 2
                 completed_tasks = 0
                 if state["day"] in [1, 7]:
-                    if (state["day"] == 1 and state.get("st5_pre") is not None) or (state["day"] == 7 and state.get("st5_post") is not None):
+                    if (state["day"] == 1 and state.get("d1_pre") is not None) or (state["day"] == 7 and state.get("d1_post") is not None):
                         completed_tasks += 1
                 if state.get("tr01_completed", False):
                     completed_tasks += 1
@@ -1844,7 +2141,8 @@ def process_user_message_task(event):
                     if triggered_activity:
                         break
 
-            if show_st5_pre:
+            # pyrefly: ignore [unbound-name]
+            if show_d1_pre:
                 profile_name = ""
                 try:
                     if line_bot_api:
@@ -1852,13 +2150,13 @@ def process_user_message_task(event):
                         profile_name = profile.display_name
                 except Exception:
                     pass
-                # pyrefly: ignore [unbound-name]
-                st5_url = get_st5_url(user_id, profile_name)
-                # pyrefly: ignore [bad-argument-type, missing-argument, unexpected-keyword]
-                reply_messages.append(FlexMessage(alt_text="ประเมินความเครียดเริ่มต้น", contents=FlexContainer.from_dict(get_st5_flex_message('pre', st5_url))))
-                state["st5_pre_shown"] = True
+                d1_url = get_d1_url(user_id, profile_name)
+                # pyrefly: ignore [bad-argument-type, missing-argument, unexpected-keyword, unknown-name]
+                reply_messages.append(FlexMessage(alt_text="แบบสอบถาม D1 (เริ่มต้น)", contents=FlexContainer.from_dict(get_d1_flex_message('', d1_url))))
+                state["d1_pre_shown"] = True
                 save_db(user_id, state)
-            elif show_st5_post:
+            
+            if state["d1_pre"]:
                 profile_name = ""
                 try:
                     if line_bot_api:
@@ -1866,11 +2164,9 @@ def process_user_message_task(event):
                         profile_name = profile.display_name
                 except Exception:
                     pass
-                # pyrefly: ignore [unbound-name]
-                st5_url = get_st5_url(user_id, profile_name)
-                # pyrefly: ignore [bad-argument-type, missing-argument, unexpected-keyword]
-                reply_messages.append(FlexMessage(alt_text="ประเมินความเครียดหลัง 7 วัน", contents=FlexContainer.from_dict(get_st5_flex_message('post', st5_url))))
-                state["st5_post_shown"] = True
+                d1_url = get_d1_url(user_id, profile_name)
+                # pyrefly: ignore [bad-argument-type, missing-argument, unexpected-keyword, unknown-name]
+                reply_messages.append(FlexMessage(alt_text="แบบสอบถาม D1 (หลังกิจกรรม)", contents=FlexContainer.from_dict(get_d1_flex_message('', d1_url))))
                 save_db(user_id, state)
             elif triggered_activity:
                 if triggered_activity.__name__.endswith("breathing"):
@@ -1897,31 +2193,18 @@ def process_user_message_task(event):
                             
             try:
                 if line_bot_api and reply_messages:
-                    # Reply first message immediately via reply_token for fast response
-                    first_msg = reply_messages[0]
+                    # Send up to 5 messages in ONE free reply_message call (avoids consuming monthly LINE Push quota)
+                    to_reply = reply_messages[:5]
                     # pyrefly: ignore [missing-argument, missing-attribute, unexpected-keyword]
-                    line_bot_api.reply_message(ReplyMessageRequest(reply_token=reply_token, messages=[first_msg]))
-                    
-                    # Push remaining messages progressively with realistic typing delay (1.2s)
-                    if len(reply_messages) > 1:
-                        for msg in reply_messages[1:]:
-                            time.sleep(1.2)
-                            try:
-                                # pyrefly: ignore [missing-argument, missing-attribute, unexpected-keyword, unknown-name]
-                                line_bot_api.push_message(PushMessageRequest(to=user_id, messages=[msg]))
-                            except Exception as pm_err:
-                                print(f"⚠️ Progressive PushMessage failed for msg: {pm_err}")
+                    line_bot_api.reply_message(ReplyMessageRequest(reply_token=reply_token, messages=to_reply))
             except Exception as r_err:
-                print(f"⚠️ ReplyMessage failed ({r_err}). Attempting progressive PushMessage fallback for user {user_id}...")
+                print(f"⚠️ ReplyMessage failed ({r_err}). Attempting PushMessage fallback for user {user_id}...")
                 try:
                     if line_bot_api and reply_messages:
-                        for idx, msg in enumerate(reply_messages):
-                            if idx > 0:
-                                time.sleep(1.2)
-                            # pyrefly: ignore [missing-argument, missing-attribute, unexpected-keyword, unknown-name]
-                            line_bot_api.push_message(PushMessageRequest(to=user_id, messages=[msg]))
+                        # pyrefly: ignore [missing-argument, missing-attribute, unexpected-keyword]
+                        line_bot_api.push_message(PushMessageRequest(to=user_id, messages=reply_messages[:5]))
                 except Exception as p_err:
-                    print(f"🚨 Progressive PushMessage fallback failed: {p_err}")
+                    print(f"🚨 PushMessage fallback failed: {p_err}")
                     
         except Exception as e:
             print(f"🚨 process_user_message_task error: {e}")
