@@ -1,0 +1,45 @@
+/* stylelint-disable at-rule-no-unknown */
+/* ==========================================================================
+   🌿 Tailwind CSS Input Stylesheet
+   ========================================================================== */
+@import "tailwindcss/base";
+@import "tailwindcss/components";
+@import "tailwindcss/utilities";
+
+@layer base {
+    body {
+        font-family: 'Outfit', 'Sarabun', sans-serif;
+        background-color: #0f172a; /* slate-900 */
+    }
+}
+
+@layer components {
+    .glass-card {
+        background: rgba(30, 41, 59, 0.7);
+        backdrop-filter: blur(12px);
+        border: 1px solid rgba(255, 255, 255, 0.05);
+    }
+    .active-tab {
+        background: linear-gradient(135deg, #0d9488 0%, #0f766e 100%); /* Teal */
+        box-shadow: 0 4px 15px rgba(13, 148, 136, 0.3);
+    }
+    .active-user-item {
+        background: rgba(13, 148, 136, 0.15);
+        border-left: 4px solid #0d9488;
+    }
+}
+
+/* Custom Scrollbar */
+::-webkit-scrollbar {
+    width: 6px;
+}
+::-webkit-scrollbar-track {
+    background: #1e293b;
+}
+::-webkit-scrollbar-thumb {
+    background: #475569;
+    border-radius: 3px;
+}
+::-webkit-scrollbar-thumb:hover {
+    background: #64748b;
+}

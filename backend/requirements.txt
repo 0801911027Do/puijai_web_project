@@ -1,0 +1,11 @@
+flask
+flask-cors
+line-bot-sdk
+google-genai
+python-dotenv
+firebase-admin
+gunicorn
+redis
+requests
+pydantic
+aiohttp
